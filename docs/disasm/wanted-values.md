@@ -436,9 +436,9 @@ same trace.
 
 | Target | Question | What it replaces |
 |---|---|---|
-| Action 16 / `0x00563360` | What the land target is: a province, a cell, the site's own province? And does it check the site's age, so troops cannot cross the turn it is established? | army rules 31 and 35; naval rule 29's restamp |
-| `0x00556100`, the `+0xA1` owner bit | What the bit marks — the site's owner, a "landing ready" flag, or a per-turn used flag — and when it is set and cleared | army rule 31's readiness; naval rule 32's persistence |
-| `0x00558960`, called twice | What the two calls are: the interception battle and the landing, two interceptions, or a check then an action | naval rule 31: one battle per site a turn, every hostile in the zone |
+| Action 16 / `0x00563360` | **Partly answered** (see "Verified naval turn pipeline and landing finalisation"): the target is the site's own province (site array `0x006A43D4+0xC`, stride `0x24`, province id short at `+0x14`, `-1` = none). The getter has no site-age check; caller-side age gating still open. | army rules 31 and 35; naval rule 29's restamp |
+| `0x00556100`, the `+0xA1` owner bit | **Answered**: `+0xA1` is a per-province bitmask of established landing-site slots (bit = task-force word `+0x1C & 0x1F`), set once when the task force finalises in state 5; not readiness, not per-turn; no clear in this routine. Same finaliser repairs returning ships' hull by `hull/4` per turn in state 8. | army rule 31's readiness; naval rule 32's persistence |
+| `0x00558960`, called twice | **Answered**: the naval turn processor `0x005578A0` runs it twice per turn (arguments 1 and 2, calls at `0x00557CAA`/`0x00557CB3`) as two primary-side passes of the same engagement scan — neither battle-then-landing nor two distinct battles. Site finalisation runs before both, in the same step. | naval rule 31: one battle per site a turn, every hostile in the zone |
 | Where the landing capacity is computed | Is it the sum of the armaments in the ships' build bills, the naval table's own armaments field, or something else? Per site, per task force or per country? Spent cumulatively across landings in a turn? | army rule 33 |
 | Drowning | Which regiments drown when ships are lost — from the end, at random, by type — and whether a beaten site drowns everyone or sends them home | army rule 34 |
 | Embarkation | Must troops embark on a coast touching the site's zone, or any coast with a sea path? Is there a distance limit? | army rule 32 |
