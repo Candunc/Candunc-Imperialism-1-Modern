@@ -229,6 +229,69 @@ The unattributed function at `0x005C4C60` is not the tactical resolver: its
 strings and caller form randomized battle-report prose. Do not use that range
 as evidence for tactical mechanics.
 
+## Verified naval turn pipeline and landing finalisation
+
+A 2026-11 pass traced the callers behind `wanted-values.md` section 8. The
+chain is statically bound throughout: turn phase driver `0x0057F280` (reached
+through thunk `0x0040228E`, whose address sits as a data pointer at `.rdata
+0x00662AB4`) calls, per power, the land-unit processor at power vtable `+0x44`,
+then `thunk 0x004A6DF0`, then — when the game-state flag at
+`game_ctx(DAT_006A20F8)+0x44` is not 2 — `0x005577B0(1)` and the naval turn
+processor `0x005578A0`.
+
+- **Naval turn processor `0x005578A0`.** Iterates the task-force list, runs a
+  finalisation pass calling `0x00556100` for every task force in state
+  (`+0x8`) 5 or 8 whose once-per-turn guard `+0x26` is clear, then calls the
+  engagement scan `0x00558960` **exactly twice, at `0x00557CAA` with argument 1
+  and at `0x00557CB3` with argument 2**. The two calls are two passes of one
+  engagement routine, not battle-then-landing: inside `0x00558960` the argument
+  only selects which side of each pair is treated as primary for province
+  attribution and report voice (`param == 1` picks the scanning power, else the
+  paired power) plus one `param == 1`-only branch before report generation.
+  Finalisation of an establishing site happens earlier in the same turn step.
+- **Task-force finaliser `0x00556100`** (source string `UNavy.cpp`), on the
+  state at `+0x8`:
+  - state 1: assigns each ship's `+0x8` the task force's `+0xC` (province
+    record pointer);
+  - state 5 (site established): sets bit `(*(short*)(tf+0x1c)) & 0x1f` in the
+    **province record byte `+0xA1`** — so `+0xA1` is a bitmask of established
+    landing-site slots for the province, set once at establishment (the
+    `+0x26` guard makes it one-shot per task force). It is not a readiness or
+    used-this-turn flag, and no clear was seen in this routine;
+  - state 8 (returning home): repairs each ship — `ship+0x1C +=
+    (naval_table[type] field at +0x0C) / 4`, clamped to that field (hull, row
+    base `0x00698108`, stride 36). The current hull is `ship+0x1C`.
+  In all three branches `+0x26` is then set.
+- **Site-to-province getter `0x00563360`.** Site manager `DAT_006A43D4`:
+  `+0xC` = site array, stride `0x24`, site `+0x14` (short) = province id with
+  `-1` meaning none; `+0x10` = province array, stride `0xA8`. Returns the
+  province record for the site. The land target is therefore **the site's own
+  province**; this getter contains no site-age check (four call sites:
+  `0x00559CCE`, `0x00559F04`, `0x0055A203`, `0x0055A385`; the third is inside
+  `0x0055A160`). Whether a caller gates on age is still open — negative here
+  only for the getter itself.
+- **Engagement scan `0x00558960`.** For each power with an active slot in
+  `0x006A4310`, enumerates fleets through the power object (vtable `+0x1B4`
+  count, `+0x1BC` entry fetch returning id, province, owner, zone short),
+  war-checks through vtable `+0x48`, and delegates the pairing decision to
+  `0x00557F10`. Victories stamp naval battle messages (ids `0x273C`, `0x2716`,
+  `0x271A`) and 44-byte report records whose tag immediate is `0x72757074`
+  (memory bytes `74 70 75 72`), against the land report record's `0x61726D79`.
+  Experience on a win: the fleet's leader record (via `tf+0x14` element `+0x20`)
+  gains the raw battle xp clamped to 499, and each ship at `+0x30` gains
+  `xp * 3 / ship_count` clamped to 499 — the hundredths-scaled short whose land
+  counterpart gains 35 per battle clamped to 400.
+- **Engagement decision `0x00557F10`.** A damaged ship (`+0x1C` hull below the
+  naval table maximum) always fights; an undamaged one fights only when
+  `rand()%100 >= pct`, `pct` computed as a percentage of a power's fleet-record
+  span (`power+0xA4` minus `power+0xA2`) against a count argument. Task-force
+  states 3, 6 and 7 gate candidate selection (`UNavy.cpp` asserts nearby).
+  The semantic labels of the percentage argument and of states 3/6/7 remain
+  candidate.
+
+Still open from section 8: the landing capacity computation, drowning,
+embarkation coast/zone rules, and any site-age gate at establishment.
+
 ## Verified original map geometry
 
 The `UMap.cpp` coordinate routines establish a 108 Ã— 60 legacy cell grid. Internally, horizontal positions use a doubled coordinate, so the row-major cell index is `floor(horizontal_subcoordinate / 2) + 108 * y`; the vertical coordinate is bounded to 0 through 59. The six signed neighbor offsets are read from `0x00696E70` and `0x00696E80`.
