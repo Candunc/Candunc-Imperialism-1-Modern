@@ -234,12 +234,15 @@ as evidence for tactical mechanics.
 A 2026-11 decompilation pass closed the arithmetic of the loss routine sketched
 above. The routine is a thiscall of the army with three further stack
 arguments (`ret 0xc`): a battle-type index clamped to 0..3, an integer point
-pool, and an additive bonus. It is reached through thunk `0x0040170d`; neither
-that address nor the body address appears as a literal, a data pointer, or an
-E8/E9 target anywhere in the image (exhaustive scan of `.text`, `.rdata` and
-`.data`), so the dispatch slot is assigned at runtime. The arithmetic below is
-verified from the instruction stream; the semantics of the pool, the bonus, and
-`byte[army+0x09]` are candidate, as is the battle-type index meaning.
+pool, and an additive bonus. It is reached through thunk `0x0040170d`, which is
+called from exactly two sites, `0x004A39D2` and `0x004A39E4`, both inside the
+battle-round loop `0x004A3830` documented below. (An earlier version of this
+section claimed the thunk had no static callers; that was an off-by-one-page
+error in the scanning script's virtual-address mapping. Corrected 2026-11-28;
+any other "unbound" claim produced by that scan should be treated as suspect
+until re-checked.) The arithmetic below is verified from the instruction
+stream; the semantics of the pool and the bonus, and the battle-type index
+meaning, remain candidate.
 
 Weighting and eligibility are as documented above. The exact arithmetic:
 
@@ -272,11 +275,43 @@ Weighting and eligibility are as documented above. The exact arithmetic:
   pool modulated by weight, the two per-type tables, and the round scale. The
   current placeholder `loss = shot × 5 / DEF` has no counterpart here.
 
-Still wanted for this routine: which battle-type index (0..3) selects which
-scale entry, what writes `byte[army+0x09]`, where the point pool and bonus
-arguments are computed (the call is dispatched through the runtime-filled slot;
-`0x004A2900`'s own decompiled frame is SEH-corrupted and the call site is not
-statically visible), and the unit names behind the six halved type ids.
+### Verified battle-round loop (`0x004A3830`)
+
+The two call sites of the loss routine sit in a 570-byte function taking two
+army objects (`param_1`, `param_2`; each holds its unit list at `+0x14` and a
+walker cursor at `+0x18`). Verified behaviour:
+
+- Before rounds start, for every unit of both armies: `unit+0x3c = unit+0x34`
+  (battle-start snapshot), then a per-side list reset helper (`thunk` at
+  `0x004A3B30`, args `1`/`2`). For the second army the reset boolean is the
+  per-unit-type table byte `(&DAT_0064C808)[unit_type]` — a 30-entry byte
+  table adjacent to the loss-float table at `0x0064C718`.
+- Each army's `byte +0x09` is written here from the terrain table
+  `(&DAT_00695568)[terrain] * 4`, where `terrain` is the **signed char at
+  province-record offset `+3`** of the army's province
+  (`*(int*)(DAT_006A43D4 + 0x10)` = province array, stride `0xa8`). This
+  answers the open question of what writes the loss routine's
+  `byte[army+0x09]`: the battle initiator, from province terrain.
+- Round predicate: the loop scans units and continues fighting while one
+  exists with `(short)(unit+0x3c) / 2 < (short)(unit+0x34)` and `+0x3a`
+  **bit 1 clear** — i.e. more than half of the battle-start snapshot still in
+  the stack and the unit not flagged (bit 1 of `+0x3a` = out of battle). For
+  each such pairing the loss routine runs through the thunk.
+- When a side has no such unit, the surviving side's units (those with
+  `+0x34 > 0`) each gain `+0x38 += 35`, clamped to `400` — the per-battle
+  experience award in the same hundredths-scaled short whose naval counterpart
+  gains `xp * 3 / ship_count` per ship with a `499` clamp.
+- Both sides exhausted with no winner path ends through the battle-end helper
+  (`thunk` at `0x004A82B0`, called with `0` then `1`); a decided battle ends
+  with the same helper called with `0` and returns `1`.
+
+`0x004A3830` itself is reached through thunk `0x00406744`, which appears as a
+data pointer at `.rdata 0x0064C96C` (a dispatch table row; row meaning still
+open). The point-pool and bonus arguments are still attributed only to the
+call sites above (`thunk 0x004A3B30` resets and list helpers feed them; the
+pool's numeric origin is unresolved). Still wanted for the loss routine:
+which battle-type index (0..3) selects which scale entry, and the unit names
+behind the six halved type ids.
 
 ## Verified original map geometry
 
