@@ -1671,12 +1671,12 @@
       },
       {
         "name": "unit_value_candidate",
-        "status": "candidate",
+        "status": "verified_score_input",
         "address": "0x006955F0",
         "storage": "uint32[30]",
         "decode": "stored_value",
         "reader": "0x004A5AA0 / 0x004E3111",
-        "evidence": "The army manager sums this table across an army and a second routine weights it by unit condition/strength. It is therefore an internal unit-value/combat-score input, not a confirmed player-facing stat."
+        "evidence": "Summed per province by 0x004A5AA0 (callers 0x004D8390 / 0x004D83C0, diplomatic assessment) and per country by 0x004E3060 with the term scaled (experience/100 + 10) / 10; the weight is experience, not condition. See strength_scoring."
       }
     ],
     "units": [
@@ -5101,6 +5101,27 @@
         "16": "armaments"
       },
       "evidence": "The constructor reads all seven words of each record and passes them to the same cost-object initializer. Table B is an exact overlap with army purchase records 1-7, but its second reader context does not establish that the object list is the canonical army selector."
+    }
+  },
+  "strength_scoring": {
+    "status": "verified",
+    "description": "Two summation routines turn the 0x006955F0 army-value table and a 14-entry ship-value constant array into the military-strength figures consumed by AI diplomacy.",
+    "province_anchor": "unit list nodes hang off *(DAT_006A43D4 + 0x10) + 0x98 + 0xa8 * provinceId, list at record +0x14; unit type at node +4, experience (hundredths) at node +0x38",
+    "province_sum": {
+      "reader": "0x004A5AA0",
+      "formula": "sum of unit_value[type] over units in the province; province id guarded 0..0x17F",
+      "callers": ["0x004D8390", "0x004D83C0"]
+    },
+    "country_sum": {
+      "reader": "0x004E3060",
+      "formula": "land terms unit_value[type] * (experience / 100 + 10) / 10 (experience at +0x38) plus ship terms ship_value[type] * (experience / 100 + 10) / 10 (experience at +0x30, ship records matched by owner id, list link +0x24 via 0x005505C0)",
+      "caller": "0x004F1760",
+      "caller_note": "adjacent to the subsidy bid-ordering routine 0x004F1630"
+    },
+    "ship_values": {
+      "storage": "uint32[14] stack-materialized constant array in 0x004E3060",
+      "values_by_type": [0, 0, 0, 150, 300, 0, 0, 200, 400, 650, 0, 450, 1500, 1200],
+      "note": "ship id to ship name mapping open"
     }
   },
   "notes": [

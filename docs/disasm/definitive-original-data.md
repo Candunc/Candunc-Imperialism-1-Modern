@@ -108,9 +108,9 @@ The army manager has contiguous 30-entry tables indexed by army type:
 | unknown_combat_factor | `0x0064C718` | float32 / `stored_value` | `0x004A818A` | candidate |
 | behavior_flags | `0x0064C808` | uint8 / `stored_value != 0` | `0x004A38F6` | candidate |
 | score_additive | `0x00695578` | uint32 / `stored_value` | `0x004A7F99` | candidate |
-| unit_value_candidate | `0x006955F0` | uint32[30] / `stored_value` | `0x004A5AA0 / 0x004E3111` | candidate |
+| unit_value_candidate | `0x006955F0` | uint32[30] / `stored_value` | `0x004A5AA0 / 0x004E3111` | verified score input |
 
-Movement, firepower, and range match the unit reference table for the 30 army IDs. The executable stores movement in tenths and firepower as a float scale divided by 10; it preserves a 12.5 Grenadier value where the old editor note rounds it to 12. The candidate `0x006955F0` unit-value table is preserved in JSON because army-manager routines sum and condition-weight it for internal scoring.
+Movement, firepower, and range match the unit reference table for the 30 army IDs. The executable stores movement in tenths and firepower as a float scale divided by 10; it preserves a 12.5 Grenadier value where the old editor note rounds it to 12. The `0x006955F0` unit-value table is the army term of the strength sums documented in *Verified military-strength sums* below.
 
 ## Verified internal army/tactical tables
 
@@ -228,6 +228,34 @@ outcome.
 The unattributed function at `0x005C4C60` is not the tactical resolver: its
 strings and caller form randomized battle-report prose. Do not use that range
 as evidence for tactical mechanics.
+
+## Verified military-strength sums (`0x004A5AA0`, `0x004E3060`)
+
+A 2026-11 pass resolved the `unit_value_candidate` note into two concrete
+summation routines, and located what they feed.
+
+- Unit records hang off the province record: the province array is
+  `*(0x006A43D4 + 0x10)`, each record at `+0x98 + 0xa8 * provinceId`, the unit
+  list head at `+0x14`; the unit type id is at node `+4` and experience
+  (hundredths) at node `+0x38`.
+- `0x004A5AA0(provinceId)` = Σ `unit_value[type]` over the units standing in
+  that province (province id guarded `0..0x17F`, consistent with the known
+  province-array bound). Its callers are `0x004D8390` and `0x004D83C0`, in the
+  diplomatic assessment code.
+- `0x004E3060(country)` = the country's land plus naval strength, each term
+  scaled by `(experience / 100 + 10) / 10` — +10% per hundred experience,
+  integer truncation. Land terms read experience at `+0x38`; naval terms at
+  `+0x30`. This corrects the earlier "condition-weighted" wording: the weight
+  is **experience**, not health.
+- The naval counterpart of the `0x006955F0` table is a 14-entry constant array
+  materialised on the stack inside `0x004E3060`. Raw values, memory order:
+  `0, 0, 0, 150, 300, 0, 0, 200, 400, 650, 0, 450, 1500, 1200`. Ship records
+  are matched by owner id and linked via `+0x24` from a list obtained from
+  `0x005505C0`. Which ship names the non-zero ids carry is open.
+- `0x004E3060` has one caller, `0x004F1760`, directly adjacent to the
+  subsidy-bid ordering routine `0x004F1630`. The candidate meaning is
+  therefore: this is the military-strength figure the AI sees when it bids,
+  accepts and prices subsidies and alliances.
 
 ## Verified original map geometry
 
