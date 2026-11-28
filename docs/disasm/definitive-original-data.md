@@ -229,6 +229,55 @@ The unattributed function at `0x005C4C60` is not the tactical resolver: its
 strings and caller form randomized battle-report prose. Do not use that range
 as evidence for tactical mechanics.
 
+## Verified land-battle loss arithmetic (`0x004A8040`)
+
+A 2026-11 decompilation pass closed the arithmetic of the loss routine sketched
+above. The routine is a thiscall of the army with three further stack
+arguments (`ret 0xc`): a battle-type index clamped to 0..3, an integer point
+pool, and an additive bonus. It is reached through thunk `0x0040170d`; neither
+that address nor the body address appears as a literal, a data pointer, or an
+E8/E9 target anywhere in the image (exhaustive scan of `.text`, `.rdata` and
+`.data`), so the dispatch slot is assigned at runtime. The arithmetic below is
+verified from the instruction stream; the semantics of the pool, the bonus, and
+`byte[army+0x09]` are candidate, as is the battle-type index meaning.
+
+Weighting and eligibility are as documented above. The exact arithmetic:
+
+- `S` = sum over eligible stacks of the 1-or-2 weight. If `S == 0` the routine
+  returns without inflicting anything.
+- Rate `K = min(100, byte[army+0x09] + bonus) * (pool / S) / 100`, signed
+  integer division throughout. So each stack's loss base is its *share* of the
+  pool: a stack weighted 2 has a base exactly twice a stack weighted 1 before
+  the per-type tables.
+- Per stack, in order: `r = prng() % 7 + 7` (uniform 7..13; the PRNG is the
+  LCG `state = state * 0x343FD + 0x269EC3`, result `(state >> 16) & 0x7FFF`);
+  `x = r * K * weight / 10`; if the artillery flag byte at `0x00695428 + type`
+  is non-zero then `x /= 2`; then `x = trunc(x * f32[0x0064C718 + 4*type] *
+  f32[0x0064C888])` where the global float at `0x0064C888` is exactly `100.0`;
+  and finally, only when `+0x3a` **bit 0** is set, `x = scale[battle_type] *
+  x / 100` with the documented scale `[70, 80, 90, 90]`. The result is
+  subtracted from `+0x34`, capped at zero.
+- The 30 per-type float entries at `0x0064C718`, memory order, raw (each is a
+  fraction of the ×100 global, i.e. effective 0.05–0.50 per battle):
+  `0.0025, 0.0015, 0.002, 0.002, 0.0015, 0.002, 0.004, 0.005, 0.0025, 0.0015,
+  0.0015, 0.0015, 0.0015, 0.002, 0.003, 0.0035, 0.001, 0.0005, 0.0005, 0.0005,
+  0.001, 0.0005, 0.0005, 0.0005, 0.003, 0.0025, 0.001, 0.002, 0.0015, 0.0005`.
+- The artillery-flag bytes at `0x00695428`, first 30 ids, memory order:
+  `0,0,0,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,0,0,0` — ids 6, 7,
+  14, 15, 22, 23 halve (paired, eight apart, consistent with paired base/upgrade
+  unit rows; which unit names those ids carry is still open).
+- **Truncation means a small or low-share stack can take exactly zero loss.**
+  There is no minimum-one rule anywhere in this routine.
+- **No defence statistic enters this routine.** Losses are a share of the point
+  pool modulated by weight, the two per-type tables, and the round scale. The
+  current placeholder `loss = shot × 5 / DEF` has no counterpart here.
+
+Still wanted for this routine: which battle-type index (0..3) selects which
+scale entry, what writes `byte[army+0x09]`, where the point pool and bonus
+arguments are computed (the call is dispatched through the runtime-filled slot;
+`0x004A2900`'s own decompiled frame is SEH-corrupted and the call site is not
+statically visible), and the unit names behind the six halved type ids.
+
 ## Verified original map geometry
 
 The `UMap.cpp` coordinate routines establish a 108 Ã— 60 legacy cell grid. Internally, horizontal positions use a doubled coordinate, so the row-major cell index is `floor(horizontal_subcoordinate / 2) + 108 * y`; the vertical coordinate is bounded to 0 through 59. The six signed neighbor offsets are read from `0x00696E70` and `0x00696E80`.
