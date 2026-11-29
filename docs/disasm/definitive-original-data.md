@@ -323,13 +323,14 @@ walker cursor at `+0x18`). Verified behaviour:
   the land counterpart of the naval `xp * 3 / ship_count` with a `499` clamp.
 
 `0x004A3830` itself is reached through thunk `0x00406744`, which appears as a
-data pointer at `.rdata 0x0064C66C` (one entry of a handler-thunk dword array
-reading `0x00408C4C, 0x00406212, 0x00403274, 0x00403D82, 0x00406744, 0x00405808,
-0x004043E0, 0x00401429`; a whole-file dword scan found this single occurrence
-and the array's row meaning is still open. An earlier version of this section
-printed the address as `0x0064C96C`, which reads zero — re-checked with the
-validated `VA = 0x400C00 + file_offset` mapping against live `read_memory`,
-2026-11-29). The point-pool and bonus arguments are attributed by the next
+data pointer at `.rdata 0x0064C96C` — the fifth entry of a handler-thunk dword
+array based at `0x0064C95C` and reading `0x00408C4C, 0x00406212, 0x00403274,
+0x00403D82, 0x00406744, 0x00405808, 0x004043E0, 0x00401429`; a whole-file dword
+scan finds `0x00406744` exactly once in the image, at file offset `0x24BD6C` =
+VA `0x0064C96C` (verified against live `read_memory`, 2026-11-29; an
+intermediate revision of this section misprinted the array base as
+`0x0064C66C`, which is a u16 table and holds no pointers). The array's row
+meaning is still open. The point-pool and bonus arguments are attributed by the next
 section; the "battle-type index" is the round counter, and the six halved
 type ids are the six artillery units.
 
@@ -431,7 +432,7 @@ neither behaves as its read sites suggest:
   80 % in round 1 and 90 % from round 2 on; the first army and all cavalry,
   armoured and general units take full losses in every round. Together with
   the tie rule this favours `param_2` twice, which fits `param_2` being the
-  defender — but the dispatch row at `0x0064C66C` has not yet confirmed the
+  defender — but the dispatch array at `0x0064C95C` has not yet confirmed the
   role assignment, so attacker/defender remains candidate.
 
 ## Verified original map geometry
