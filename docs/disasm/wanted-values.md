@@ -383,28 +383,36 @@ the trade roster nor the manual's untradable list, and we currently treat both a
 ## 6. Land battles: how the strategic loop deals damage
 
 Row 6b ships a strategic auto-resolver that follows the recovered loop. The snapshot, the
-half-health test, attacker first, the 1-or-2 weight, mod 7, the artillery half branch, the
-[70, 80, 90, 90] scale, +35/+20, and +100 healing to 500 are all the binary's. **How those
-pieces combine into a loss is a placeholder**: `loss = max(1, shot × 5 / DEF)`, chosen rules
-17–25 in `docs/formulas/army.md`. Every target below needs the disassembly on the PC.
+half-health test, the 1-or-2 weight, mod 7, the artillery half branch, the
+[70, 80, 90, 90] scale, +35/+20, and +100 healing to 500 are all the binary's, and
+so is now **how those pieces combine into a loss** — an area volley with a
+per-stack proportional share, no target selection and no defence term, in the
+*Verified* sections of `definitive-original-data.md`. `StrategicBattleResolver`
+still runs the old placeholder `loss = max(1, shot × 5 / DEF)` (chosen rules
+17–25 in `docs/formulas/army.md`) until the resolver is rewritten. Note the
+"attacker first" is retired: both armies fire in full every round; the loop's
+only ordering is the winner check, and ties go to the second army.
 
 | Target | Question | What it replaces |
 |---|---|---|
 | ~~`0x004A8040`~~ | ~~How the mod-7 multiplier, the firepower entry, the 1-or-2 weight, the artillery branch and the round scale combine into damage, and **whether defence enters at all**~~ — **RECOVERED**, see *Verified land-battle loss arithmetic* in `definitive-original-data.md` | rules 18–21 and 23: the +1, the artillery rounding, 25% a medal, the round indexing, and the constant 5 |
-| The target selection inside that loop | How a firing regiment picks its target: uniformly, the weakest, roster order? | rule 22 |
-| The `+0x3a` bit 1 on a regiment | What the flag means. It sits beside the fields the loop reads | — |
+| ~~The target selection inside that loop~~ | ~~How a firing regiment picks its target: uniformly, the weakest, roster order?~~ — **RECOVERED: there is no target selection.** Both armies fire in full every round; the builder `0x004A7E70` makes one aggregate point pool per army and the loss routine spreads it over all eligible victim stacks by proportional share. The scan that finds the "first eligible unit" is a viability test only | rule 22 — moot; see *Verified per-round volley sequence* in `definitive-original-data.md` |
+| ~~The `+0x3a` bit 1 on a regiment~~ | ~~What the flag means. It sits beside the fields the loop reads~~ — **RECOVERED: a reserved marker that is never set.** Every battle predicate tests it and no instruction in the shipped `.text` sets it. Bit 0 of the same word is live: battle start sets it on the second army's non-cavalry, non-Armor, non-General units and it gates the `[70,80,90,90][round]` loss scale | — |
 | The writer of the `+0x0c` movement sentinel read by `0x004A1F80` | When "no movement order" is set and cleared, which decides who heals and when | rule 29, healing after the battles |
 | The capture path after `0x004A5CA0` | After the winner is written to the control field: what happens to the owner byte, civilians in the province, the capital, and anarchy | rules 26–28; the civilians rule is the manual's |
 
 **Answered (2026-11 pass, land-loss arithmetic):** the combination is
 `loss = trunc( ((prng%7+7) * K * weight / 10) [halved by the 0x00695428 flag] *
-firepowerEntry * 100.0f )`, optionally scaled by `[70, 80, 90, 90][battle_type]`
-only when the regiment's `+0x3a` bit 0 is set, where `K` divides an integer point
-pool across the side's total weight: `K = min(100, byte[army+0x09] + bonus) *
-(pool / totalWeight) / 100`. Defence enters nowhere, and truncation means a
-low-share stack can lose zero — neither matches the current placeholder. Raw
-tables, the PRNG form, and the still-open argument semantics are in
-*Verified land-battle loss arithmetic* in `definitive-original-data.md`.
+firepowerEntry * 100.0f )`, optionally scaled by `[70, 80, 90, 90][min(round,3)]`
+only when the regiment's `+0x3a` bit 0 is set (battle start gives that bit to the
+second army's non-cavalry, non-Armor, non-General units only), where `K` divides
+an integer point pool across the side's total weight: `K = min(100,
+byte[army+0x09] + bonus) * (pool / totalWeight) / 100`. Defence enters nowhere,
+and truncation means a low-share stack can lose zero — neither matches the
+current placeholder. Raw tables and the PRNG form are in *Verified land-battle
+loss arithmetic*; the pool and bonus are the **opposing** army's volley builder
+`0x004A7E70` outputs and the third argument is the round counter, per *Verified
+per-round volley sequence*, both in `definitive-original-data.md`.
 
 **Wanted once traced:** replace `StrategicBattleResolver`'s body behind `IBattleResolver`.
 `LandBattleTests` pins no casualty figure that only the placeholder produces, so it should

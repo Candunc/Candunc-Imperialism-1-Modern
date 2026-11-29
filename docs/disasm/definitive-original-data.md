@@ -232,17 +232,19 @@ as evidence for tactical mechanics.
 ## Verified land-battle loss arithmetic (`0x004A8040`)
 
 A 2026-11 decompilation pass closed the arithmetic of the loss routine sketched
-above. The routine is a thiscall of the army with three further stack
-arguments (`ret 0xc`): a battle-type index clamped to 0..3, an integer point
-pool, and an additive bonus. It is reached through thunk `0x0040170d`, which is
+above. The routine is a thiscall of the **victim** army with three further stack
+arguments (`ret 0xc`): an integer point pool and an additive bonus — both
+computed by the *opposing* army through `0x004A7E70` — and a round counter
+clamped to 0..3. (An earlier version of this section called the third argument
+a battle-type index; the round attribution is verified below.) It is reached through thunk `0x0040170d`, which is
 called from exactly two sites, `0x004A39D2` and `0x004A39E4`, both inside the
 battle-round loop `0x004A3830` documented below. (An earlier version of this
 section claimed the thunk had no static callers; that was an off-by-one-page
 error in the scanning script's virtual-address mapping. Corrected 2026-11-28;
 any other "unbound" claim produced by that scan should be treated as suspect
 until re-checked.) The arithmetic below is verified from the instruction
-stream; the semantics of the pool and the bonus, and the battle-type index
-meaning, remain candidate.
+stream; the semantics of the pool, the bonus and the round index are recovered
+in *Verified per-round volley sequence* below.
 
 Weighting and eligibility are as documented above. The exact arithmetic:
 
@@ -257,9 +259,11 @@ Weighting and eligibility are as documented above. The exact arithmetic:
   `x = r * K * weight / 10`; if the artillery flag byte at `0x00695428 + type`
   is non-zero then `x /= 2`; then `x = trunc(x * f32[0x0064C718 + 4*type] *
   f32[0x0064C888])` where the global float at `0x0064C888` is exactly `100.0`;
-  and finally, only when `+0x3a` **bit 0** is set, `x = scale[battle_type] *
-  x / 100` with the documented scale `[70, 80, 90, 90]`. The result is
-  subtracted from `+0x34`, capped at zero.
+  and finally, only when `+0x3a` **bit 0** is set, `x = scale[round] *
+  x / 100` with `scale = [70, 80, 90, 90]` indexed by the clamped round. Bit 0
+  is set at battle start only on the second army's non-cavalry units (see the
+  flag section below), so this scale reduces losses for one side only. The
+  result is subtracted from `+0x34`, capped at zero.
 - The 30 per-type float entries at `0x0064C718`, memory order, raw (each is a
   fraction of the ×100 global, i.e. effective 0.05–0.50 per battle):
   `0.0025, 0.0015, 0.002, 0.002, 0.0015, 0.002, 0.004, 0.005, 0.0025, 0.0015,
@@ -268,7 +272,9 @@ Weighting and eligibility are as documented above. The exact arithmetic:
 - The artillery-flag bytes at `0x00695428`, first 30 ids, memory order:
   `0,0,0,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,0,0,0` — ids 6, 7,
   14, 15, 22, 23 halve (paired, eight apart, consistent with paired base/upgrade
-  unit rows; which unit names those ids carry is still open).
+  unit rows): against the purchase-cost id table these are Light Artillery,
+  Artillery, Field Artillery, Siege Artillery, Mobile Artillery and Railroad
+  Gun — every artillery type, and nothing else.
 - **Truncation means a small or low-share stack can take exactly zero loss.**
   There is no minimum-one rule anywhere in this routine.
 - **No defence statistic enters this routine.** Losses are a share of the point
@@ -282,36 +288,151 @@ army objects (`param_1`, `param_2`; each holds its unit list at `+0x14` and a
 walker cursor at `+0x18`). Verified behaviour:
 
 - Before rounds start, for every unit of both armies: `unit+0x3c = unit+0x34`
-  (battle-start snapshot), then a per-side list reset helper (`thunk` at
-  `0x004A3B30`, args `1`/`2`). For the second army the reset boolean is the
-  per-unit-type table byte `(&DAT_0064C808)[unit_type]` — a 30-entry byte
-  table adjacent to the loss-float table at `0x0064C718`.
+  (battle-start snapshot), then the flag helper `0x004A3B30(unit, mask, set)`
+  (thunk `0x00407522`; sets `+0x3a |= mask` or clears `&= ~mask`) clears
+  **both** gate bits on every unit of both armies — mask `1`, then mask `2`,
+  with `set = 0`. The one asymmetric write: for the second army only, mask `1`
+  is then re-*set* exactly where the per-type byte `byte[0x0064C808 + type]`
+  is non-zero — a 30-entry table whose zeros are ids 4, 5, 12, 13 (cavalry),
+  21 (Armor) and 27–29 (Generals). (An earlier version of this section called the helper
+  a "list reset helper"; the list walkers are `0x004A3B70`/`0x004A3B90`,
+  `0x004A3B30` is the flag helper.)
 - Each army's `byte +0x09` is written here from the terrain table
   `(&DAT_00695568)[terrain] * 4`, where `terrain` is the **signed char at
   province-record offset `+3`** of the army's province
   (`*(int*)(DAT_006A43D4 + 0x10)` = province array, stride `0xa8`). This
   answers the open question of what writes the loss routine's
   `byte[army+0x09]`: the battle initiator, from province terrain.
-- Round predicate: the loop scans units and continues fighting while one
-  exists with `(short)(unit+0x3c) / 2 < (short)(unit+0x34)` and `+0x3a`
-  **bit 1 clear** — i.e. more than half of the battle-start snapshot still in
-  the stack and the unit not flagged (bit 1 of `+0x3a` = out of battle). For
-  each such pairing the loss routine runs through the thunk.
-- When a side has no such unit, the surviving side's units (those with
-  `+0x34 > 0`) each gain `+0x38 += 35`, clamped to `400` — the per-battle
-  experience award in the same hundredths-scaled short whose naval counterpart
-  gains `xp * 3 / ship_count` per ship with a `499` clamp.
-- Both sides exhausted with no winner path ends through the battle-end helper
-  (`thunk` at `0x004A82B0`, called with `0` then `1`); a decided battle ends
-  with the same helper called with `0` and returns `1`.
+- Round predicate: the loop continues fighting while **both** armies have a
+  unit with `(short)(unit+0x3c) / 2 < (short)(unit+0x34)` and `+0x3a`
+  **bit 1 clear** — more than half of the battle-start snapshot still in the
+  stack (the division is `CDQ / SUB EDX / SAR 1`, i.e. floor toward −∞) and the
+  unit not flagged. The army-1 scan is at `0x004A3925`, the army-2 scan at
+  `0x004A3967`; each scan stops at the **first** passing unit and the pointer
+  is used only as a found/not-found test — it never reaches the firing code,
+  which walks the whole army itself (see the volley section below).
+- Rounds fire as long as both scans pass. When a scan fails the battle ends:
+  if army 2 is out while army 1 still has a battle-capable unit, every army-1
+  unit with `+0x34 > 0` gains `+0x38 += 35` (clamped to `400`), army 2's
+  survivors gain `+20` via the award helper `0x004A82B0(army, flag)` —
+  `xp += 20 + (flag ? 15 : 0)` over every unit with `+0x34 > 0`, clamped to
+  `400` — and the function returns `1`. Otherwise (army 1 out first, or both
+  out) the helper runs `(army_1, 0)` then `(army_2, 1)`: army 1 `+20`, army 2
+  `+35`, return `0`. Ties therefore go to army 2; `return == 1` is exactly
+  "army 1 wins", not "army 1 survived". The same `+35`/`+20` award shape is
+  the land counterpart of the naval `xp * 3 / ship_count` with a `499` clamp.
 
 `0x004A3830` itself is reached through thunk `0x00406744`, which appears as a
-data pointer at `.rdata 0x0064C96C` (a dispatch table row; row meaning still
-open). The point-pool and bonus arguments are still attributed only to the
-call sites above (`thunk 0x004A3B30` resets and list helpers feed them; the
-pool's numeric origin is unresolved). Still wanted for the loss routine:
-which battle-type index (0..3) selects which scale entry, and the unit names
-behind the six halved type ids.
+data pointer at `.rdata 0x0064C66C` (one entry of a handler-thunk dword array
+reading `0x00408C4C, 0x00406212, 0x00403274, 0x00403D82, 0x00406744, 0x00405808,
+0x004043E0, 0x00401429`; a whole-file dword scan found this single occurrence
+and the array's row meaning is still open. An earlier version of this section
+printed the address as `0x0064C96C`, which reads zero — re-checked with the
+validated `VA = 0x400C00 + file_offset` mapping against live `read_memory`,
+2026-11-29). The point-pool and bonus arguments are attributed by the next
+section; the "battle-type index" is the round counter, and the six halved
+type ids are the six artillery units.
+
+### Verified per-round volley sequence (`0x004A7E70`): there is no target selection
+
+Per round, at `0x004A39A1`–`0x004A39E9`, four calls run in order: the volley
+builder `0x004A7E70` (thunk `0x00401c80`) once per army writing two fresh stack
+slots each (`0x004A39AE`, `0x004A39C0`), then the loss routine once per victim
+(`0x004A39D2`, `0x004A39E4`). The slot addressing was verified with the
+push-shifted `LEA` offsets: **army 1 is damaged by army 2's pool and bonus,
+army 2 by army 1's**, values passed by value, the round counter `EBX` the third
+argument of all four calls (`INC EBX` at `0x004A39E9` closes the round). Both
+armies fire in full in every round; there is no alternating fire.
+
+`0x004A7E70` is a thiscall of the **firing** army, `(int* pool_out, int*
+bonus_out, int round)`. It walks the army's whole unit list and for each unit
+passing the round predicate adds to the two outputs:
+
+- `pool += ((T1[type]*A[r])/100 + (T2[type]*B[r])/1000) * (int)T3[type] *
+  strength / 500` — with the current strength `+0x34`, and all divisions signed
+  integer via magic multiplies read off the instruction stream
+  (`0x51EB851F` + `SAR 5` → /100; `0x10624DD3` + `SAR 6` → /1000; `0x10624DD3` +
+  `SAR 5` → /500),
+- `bonus += T4[type]`,
+
+where `r = min(round, 3)` and the stack tables are `A = [100, 75, 50, 25]` and
+`B = [0, 25, 50, 75]` (`0x004A7F14`–`0x004A7F4C`). The per-type tables, 30
+entries in the memory order of the purchase-cost id table above:
+
+- `T1`, early-round firepower, ints at `0x0064C790`:
+  `5,5,5,5,3,3,9,11,8,8,8,8,5,5,12,14,10,10,10,10,10,12,15,17,5,8,10,0,0,0`
+- `T2`, late-round firepower, shorts at `0x0064C660`:
+  `40,60,40,40,110,90,50,30,40,60,40,40,110,90,60,30,50,70,50,40,110,90,80,30,40,40,50,90,90,90` —
+  the `110,90` pairs sit on Hussars/Cuirassers (4, 5), Scouts/Carbine Cavalry
+  (12, 13) and Mechanized Infantry/Armor (20, 21); the mounted and armoured
+  classes are exactly the ones whose fire **grows** as `A` decays and `B` rises
+  across rounds.
+- `T3`, float multiplier at `0x0064C6A0`:
+  `50,50,100,125,75,150,100,160,75,100,150,175,100,200,175,300,100,150,225,250,225,450,250,500,0,0,0,0,0,0` —
+  zero for Sappers, Combat Engineers, Saboteurs and all three Generals: they
+  contribute no firepower, yet they still count in the victim side's weight `S`
+  and still take losses.
+- `T4`, bonus ints at `0x00695578`: `2` at ids 6, 7, 14, 15 (the four early
+  artillery types — the same ids whose own losses are halved by `0x00695428`)
+  and `5` at ids 24, 25, 26 (Sappers, Combat Engineers, Saboteurs), `0`
+  elsewhere.
+
+Consequences, all structural:
+
+- **No target selection exists at any granularity.** No unit pointer is ever
+  passed from the firing side's code to the loss code — the builder and the
+  loss routine take only armies. Each victim unit's loss depends on its own
+  weight (2 above half snapshot, 1 below), its own `prng()%7+7` roll, and the
+  shared `K = min(100, victim terrain byte + attacker bonus) * (pool / S) /
+  100`, where `pool`/`bonus` come from the attacker's builder. Fire is an
+  army-wide volley with a per-stack proportional share; "uniformly / weakest /
+  roster order" is a question with no referent, so rule 22 is replaced by
+  *area volley* the same way rule 23's constant 5 was replaced by the share
+  formula.
+- The first-round volley uses `T1` almost entirely; by round 3 the `T2`
+  contribution peaks (`B[3]=75`) — the "attrition shifts to heavier calibres"
+  shape in one formula.
+- The bonus enters `K` **after** the same `min(100, …)` clamp as terrain, so a
+  stack of heavy artillery adds attack strength only up to the 100 cap.
+
+`0x004A8330` is a standalone form of the battle-capability predicate (thiscall
+of an army, `+0x3a` bit-1 test and the above-half test inverted, thunk
+`0x00402554`) with **no callers**: no `E8`/`E9` site and no data pointer to
+either address anywhere in the file (checked against the whole 3.1 MB image
+with the validated mapping). Dead code — presumably the inlined scans'
+original home.
+
+### Verified `+0x3a` flag bits
+
+The 16-bit regiment field `+0x3a` carries the two bits the battle reads, and
+neither behaves as its read sites suggest:
+
+- **Bit 1, the "out of battle" gate, is dead in the shipped binary.** Every
+  read tests it (`0x004A394E`, `0x004A398C`, `0x004A3A0D` in the round scans;
+  `0x004A7F05` in the volley builder; `0x004A8080` and the damage walk in the
+  loss routine; `0x004A8357` in the dead `0x004A8330`) and **no instruction in
+  the whole 2.25 MB `.text` sets it**: a regex sweep of the section for every
+  form that can write the byte or word (RMW immediates `80/81`, `F6/F7`,
+  `0F BA`, byte/word/dword moves, `C6/C7`, shift forms `C0–D3`, both disp8 and
+  disp32, SIB excluded) found the field written only by the battle-start clear
+  through `0x004A3B30`, the fresh-unit initialiser (`+0x38 = +0x3a = +0x3c = 0`
+  with `+0x34 = 500`, `0x005C2D1B`/`0x005C2E49`), and two record
+  copy/swizzle loops that only move existing bytes (`0x0051889B`, `0x0054AEF3`).
+  No `OR`, `AND` or bit-set targets the field. Apparent extra hits were each
+  checked to be misaligned data (`CALL` operands, `PUSH EDI`, `INT3` padding,
+  16-bit writes landing on other records' `+0x38`). So bit 1 is a reserved
+  marker: a port may treat every regiment as in-battle; a save with the bit
+  set would silently withdraw that stack from combat.
+- **Bit 0 is the second army's round scale.** Battle start sets it on second
+  army units except cavalry, Armor and Generals (table `0x0064C808` above),
+  and inside the loss routine it is the sole gate for
+  `[70, 80, 90, 90][round]` scaling of losses. The second army's infantry,
+  guns, engineers and saboteurs take 70 % of their computed losses in round 0,
+  80 % in round 1 and 90 % from round 2 on; the first army and all cavalry,
+  armoured and general units take full losses in every round. Together with
+  the tie rule this favours `param_2` twice, which fits `param_2` being the
+  defender — but the dispatch row at `0x0064C66C` has not yet confirmed the
+  role assignment, so attacker/defender remains candidate.
 
 ## Verified original map geometry
 
