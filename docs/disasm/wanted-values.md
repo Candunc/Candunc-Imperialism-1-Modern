@@ -334,18 +334,46 @@ Landing (state 5), blockade (state 6), and combat remain separate command paths.
 
 ---
 
-## 4. The trade clearing price
+## 4. ~~The trade clearing price~~ — RECOVERED, and the pegged half of the market with it
 
-The oldest unknown in the project. We have the **direction** from the manual (demand up,
-supply down, matched flat) and no magnitude at all.
+Resolved statically from the price writer `0x005B8AD0` (commodity-manager vtable `+0x34`;
+full record layout, accumulation rules and addresses in
+`disasm/definitive-original-data.md`, "Verified trade phase: the between-turn
+world-price rule"). Neither original hypothesis was right — it is the
+**larger** of an absolute and a 1% proportional step, taken in the direction of imbalance:
 
-**Wanted:** how a commodity's world price moves between turns. Specifically whether it is a
-percentage step, a proportional function of the supply/demand ratio, or a table; whether
-there is a dead band; and whether prices are bounded.
+```text
+d     = (deficit-country count) − Σ sellers base^(surplus−1)     ; double, rebuilt each turn
+step  = max(|d|, price·|d| / 100)                                ; rounded by __ftol
+price = clamp(price + sign(d)·step,  round(0.1 · opening), 32000)
+```
+
+- **Demand enters as a headcount** (countries with negative net, +1 each, magnitude-free);
+  **supply enters as a weighted sum**, each seller contributing `eraBase^(net surplus − 1)`,
+  clamped to 2.0 for Great Powers (minors uncapped but gated by a reservation price and a
+  stock cap). `eraBase` sags from 1.10 to 1.01 on a ten-step table keyed to
+  `(turn counter)/4`; the Great-Power table has seven steps.
+- **No dead band.** `d = 0` rewrites the same price, so a matched or untended market holds —
+  the manual's third direction is a consequence, not a threshold.
+- **Bounds:** floor = 10% of the commodity's *opening* price (the untouched `+0x1A` field),
+  cap = 32,000. Prices are **plain integer dollars** — no ×10 or fixed-point scaling.
+- **Six of the 17 records never clear**: their price each turn *is* an integer formula over
+  other records (`fuel = 3×oil`, `paper = 3×timber`, `lumber/paper/steel/fabric = (3×inputs +
+  good/3)/2`-shaped pegs), which is how the binary enforces the three-tier ladder. Supply and
+  demand cannot move those records at all.
+- The record table also settles two side questions: the 17 records are the fifteen roster
+  commodities **plus oil and fuel (tradable, live prices)**, and ids 21/22 return constants
+  500/200 — the manual's gem and gold prices.
+
+Still open in this area (does not block the swap): whether one tick of the era counter is a
+turn or a calendar quarter (the incrementer is reached only through the phase engine's
+indirect dispatch), and the record-index→commodity-name mapping (strongly implied by the
+peg graph and baselines, not yet pinned by a name table).
 
 **How we will check it.** It slots straight into `ITradeMarket`, which exists to be replaced
-— no other code changes. Sanity: the soak currently sells 1,534 units for about 1.2 million
-over a century, so a curve that changes that by orders of magnitude is worth a second look.
+— no other code changes. The swap has *not* happened yet; this card recovered the rule only.
+Sanity: the soak currently sells 1,534 units for about 1.2 million over a century, so a curve
+that changes that by orders of magnitude is worth a second look.
 
 Also wanted, same area: **whether the bidder ranking is what we think.** The manual says
 relations plus subsidies; since v31 we rank by subsidy alone, ties in id order, and label it a
@@ -377,8 +405,10 @@ answer** — the owning action label is unresolved, and reading it as the civili
 list would explain the first figure matching our remembered depot cost only by coincidence.
 Worth tracing the selector before anything is moved.
 
-Also useful if it falls out: **whether oil and fuel are tradable.** They appear on neither
-the trade roster nor the manual's untradable list, and we currently treat both as untradable.
+Also useful if it falls out: ~~**whether oil and fuel are tradable**~~ — **RECOVERED**: the
+commodity manager carries 17 live price records, the fifteen roster commodities plus oil and
+fuel, and fuel's price is pegged at 3× oil's. They were on neither list because the manual
+never enumerates them; the binary prices them like any raw.
 
 ## 6. Land battles: how the strategic loop deals damage
 

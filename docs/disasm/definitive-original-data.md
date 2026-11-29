@@ -472,6 +472,160 @@ the lifecycle for ports created or removed after setup, remain open. State 5
 landing and state 6 blockade are not being conflated with this state-1 sailing
 rule.
 
+## Verified trade phase: the between-turn world-price rule
+
+This recovers the oldest unknown on `wanted-values.md` §4: how a commodity's world price
+moves between turns. The price is not scenario data — it is runtime state the trade phase
+recomputes once per turn from a persistent record per commodity.
+
+### Phase driver and the commodity manager
+
+The trade phase is `0x0057F3C0`, state-vtable slot `+0x60` of `PTR_LAB_00662A58` (reached
+through thunk island `0x00407D92`; the island appears only as a DATA xref, which is why an
+E8 scan finds nothing). Its order: message `0x2134` with `state+0x2E`; every power's vtable
+`+0x170`; then on the commodity manager `DAT_006a43CC` (0xAF0 bytes, ctor `0x005B7A20`,
+vtable `0x0066D990`, init `0x005B7A90`): vtable `+0x28` (per-turn clear) → `+0x68` (nation
+and minor stock updates) → `+0x6C` (minor accumulation) → `+0x74` (great-power
+accumulation) → `+0x30` (the price writes) → `+0x2C` (deal settlement) → conditional
+`thunk_FUN_0054B5B0` when `state+0x44 != 0` → `+0x58`.
+
+The manager holds **17 price records**, one per tradable commodity, stride `0xA0` bytes at
+manager base. Opening prices are the u16 table at `0x0069A910` —
+`100,100,100,100,100,300,100,100,300,300,300,300,300,900,900,900,900` — and init copies
+each into three record fields. The price getter (vtable `+0x4C`, `0x005B8FE0`) returns the
+constant 500 for id 21 and 200 for id 22 (never storage) and `record[id].+0x0A` otherwise;
+every consumer reads prices through it. The two constants match the manual's gold $200 and
+gems $500, and ids 21/22 are exactly gold and gems in the 23-commodity id space (the four
+untradable foods are the never-priced ids 17–20); the 17 records are the fifteen roster
+commodities **plus oil and fuel, which are tradable and priced like everything else**.
+
+Record layout (`B = manager + id * 0xA0`):
+
+| Offset | Field |
+|---|---|
+| `+0x08` | u16 previous-turn price (what the Bid-and-Offers screen displays) |
+| `+0x0A` | u16 current world price, plain dollars |
+| `+0x0C` | u16 buyer count — countries whose net is negative, counted without magnitude |
+| `+0x0E` | u16 seller count — countries whose net is positive |
+| `+0x10` | double supply pressure — the summed weighted contributions below |
+| `+0x18` | u16 summed surplus units |
+| `+0x1A` | u16 opening price — the permanent floor reference |
+| `+0x1C` | 7 signed shorts: great-power net for this commodity |
+| `+0x2A` | 16 signed shorts: minor net for this commodity |
+| `+0x4A` | per-country settled-quantity array written by the `+0x2C` settlement sweep |
+
+The per-turn clear (vtable `+0x28`, `0x005B7FC0`) zeroes `+0x0C`, `+0x0E`, `+0x10`, `+0x18`
+and both net arrays every trade phase, and **never touches `+0x08`, `+0x0A`, `+0x1A`**:
+the price itself and its floor survive, the per-turn bookkeeping does not. "A market nobody
+came to keeps its price" is literal: nothing else writes `+0x0A` for an untouched record.
+
+A country's per-commodity net is read through country vtable `+0x7C` (`0x004DDB20`, signed
+u16 at `country + 0x1C6 + 2*commodity`); the setter (`0x004DDB40`) clamps input to
+`min(value, country+0xA4)` and takes −10 as "no entry". **Positive net is surplus, negative
+is shortage** — confirmed behaviourally by country vtable `+0x188` (`0x004DD4E0`), where a
+minor with a negative net for commodities 7–11 asks a great power (vtable `+0x19C`) for
+supply of exactly that commodity.
+
+### Pressure accumulation
+
+Great powers (manager vtable `+0x74`, `0x005B98D0`): after running each nation's `+0x188`,
+for each of the 17 commodities, for each of the 7 great powers (gated by `thunk_FUN_00581280`):
+
+- net < 0 → buyer count `+0x0C` += 1 (demand is a count of deficit countries, never a magnitude);
+- net = 0 → nothing;
+- net > 0 → seller count `+0x0E` += 1, surplus `+0x18` += net, and pressure `+0x10` +=
+  `factor`, where `factor` = 1.0 if net = 1, else `pow(eraBase, e)` with `e = net − 1`
+  capped at 23, **clamped to 2.0**.
+
+`eraBase` is a step function of the turn counter: bucket = `(short)(state+0x2C) / 4`
+(signed), and the great-power table is `<11→1.10, <21→1.08, <31→1.06, <41→1.04,
+<51→1.03, <61→1.02, else→1.01`.
+
+Minors (manager vtable `+0x70`, `0x005B9B30`, reached from `+0x6C` after each minor's
+vtable `+0xAC`) accumulate the same record fields for the 16 minors, with three differences:
+
+1. the surplus magnitude entering both `+0x18` and the exponent is `min(net, vtable+0x78(commodity))` —
+   a second per-commodity country quantity caps the contribution;
+2. the pressure term is gated: the minor contributes 0.0 unless `price getter(commodity) >=
+   minor+0x124`, a per-minor reservation price — the counts still increment, only the
+   weighted term is withheld;
+3. the era table has ten steps — `<11→1.10, <21→1.09, …, <71→1.04, ≤80→1.03, ≤90→1.02,
+   else→1.01` — and there is **no 2.0 clamp**.
+
+A third minor block (from `0x005B9DCE`) counts minor shortages (net < 0, commodities 13–16)
+into the buyer count. Minors sell raws (loop over commodities 0–7) and buy goods
+(13–16), which matches "minors supply raws and consume goods".
+
+The counter feeding both era tables, `state+0x2C`, is zeroed at scenario init
+(`0x0057BBF0`) and advanced by a five-byte routine at `0x0057D950` (`INC word [this+0x2C]`,
+`RET`) wired as state-vtable slot `+0x40` (island `0x00402D1A`). Its caller is the phase
+engine's indirect dispatch and is not statically resolvable; whether one tick is one turn
+or a calendar quarter is **unresolved** — both tables' era lengths (4, 8, 12, … ticks) are
+recorded above as raw thresholds either way.
+
+### The price write: `0x005B8AD0` (vtable `+0x34`)
+
+The dispatcher (vtable `+0x30`, `0x005B8AA0`) calls the writer once per record for ids
+0–16. The writer first copies `+0x0A → +0x08` (so `+0x08` is always last turn's price),
+then branches on the commodity id through a jump table at `0x005B8C94`.
+
+**Six commodities are pegged, not cleared.** For ids 8, 9, 10, 11, 12 and 16 the price is
+recomputed as an integer formula over *other records' prices* (truncating `/2` and `/3`,
+`Pk` = world price of record k):
+
+```text
+p8  = ( p13/3 + 3*((p0 + p1)/2) ) / 2      p10 = 3 * p2
+p9  = ( p14/3 + 3*p2 ) / 2                 p11 = ( p15/3 + 3*((p3 + p4)/2) ) / 2
+p12 = 3 * p6                               p16 = ( p15 + 3*p11 ) / 2
+```
+
+ids 13, 14 and 15 take the generic path despite sitting in the jump table. The peg shape is
+always `3 × input-side cost` optionally averaged with `derived-good / 3`: a material or
+good is kept on its recipe ladder relative to its inputs, and supply/demand cannot move a
+pegged record at all. The 17 baselines, this peg graph and the recipe table agree
+(commodity names below are the inferred mapping — the structure is verified, the naming
+hypothesis is not): `rec0–4 = cotton, wool, timber, coal, iron (100)`, `rec5 = horses
+(300)`, `rec6 = oil (100)`, `rec7 = canned food (100)`, `rec8 = fabric ← cotton+wool,
+clothing/3`, `rec9 = lumber, rec10 = paper ← 3 × timber`, `rec11 = steel ← coal+iron,
+hardware-or-armaments/3`, `rec12 = fuel ← 3 × oil`, `rec13 = clothing`, `rec14 =
+furniture`, `rec15`/`rec16 = the two steel goods`, with `p16` chaining off the *freshly
+written* `p11` of the same turn.
+
+**All other commodities use the generic rule**, which is neither a fixed percentage nor a
+clearing function but the larger of the two, in the direction of imbalance. With `d` =
+`(double)buyerCount − pressure` (a double), the two candidates are the absolute step and
+the 1% proportional step, each rounded by CRT `__ftol` (`0x005E73D0`); the float constants
+`0.0, −0.01, 1.0, 0.1` live at `0x0066D8D0`:
+
+```text
+a     = ftol(price + d)                    ; absolute step
+b     = ftol(price * (1 + 0.01 * d))       ; one percent per unit of d
+new   = max(a, b)   if d >= 0              ; the move that goes FURTHER wins
+new   = min(a, b)   if d < 0
+floor = ftol(0.1 * opening(+0x1A))         ; ten percent of the OPENING price
+new   = max(new, floor);  if new > 31999 then new = 32000
+record+0x0A = new
+```
+
+The min/max direction was read from the raw x87 (`0x005B8BBF`–`0x005B8C88`), not just the
+decompiler: `d ≥ 0` picks the candidate `≥` the other, `d < 0` the candidate `≤` the other.
+Since both candidates share the sign of `d`, this is `price += sign(d) · max(|d|,
+price·|d|/100)` — above price 100 the proportional term dominates, below 100 the absolute
+step takes over.
+
+Direct answers to §4's checklist: it is **not** a percentage step alone and **not** a
+proportional supply/demand function — it is `max`/`min` of an absolute and a 1%
+proportional step sized by `(deficit-country count − Σ weighted surpluses)`; there is **no
+dead band** (`d = 0` simply writes the price back unchanged, so a matched or untended
+market holds — the manual's third direction is a consequence, not a threshold); bounds are
+**floor = 10% of the opening price, cap = 32000**; and prices are **plain unscaled integer
+dollars** — no ×10 or fixed-point anywhere, only the `+0x10` accumulator is floating point.
+
+Demand enters as headcount and supply as a decaying exponential of magnitude — this
+asymmetry is why a world of desperate small buyers can outbid a single huge seller on
+price direction, and why the era tables matter: as `eraBase` sags toward 1.01, weighted
+surplus shrinks and the same physical oversupply pushes prices down less over time.
+
 ## Additional cost-table leads
 
 The `UCity.cpp` constructor creates these records as generic cost objects. Methods at `0x004B7080`, `0x004B7210`, and `0x004B7320` calculate availability, deduct commodities/cash, and produce order costs. Their owning action/list labels remain unresolved:
