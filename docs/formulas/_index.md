@@ -178,7 +178,7 @@ bottom of this file.
 | What the fifteen traded commodities are worth | `inferred` — **observed** from the game's own screen | [trade](trade.md) | Core, Content, LegacyImport | generated |
 | Which commodities are tradable at all | `inferred` — **observed, and it agrees with the manual three times** | [trade](trade.md) | Core, Content, LegacyImport | generated |
 | The commodity order holds are spent in | `inferred` — observed | [trade](trade.md) | Core, Content, LegacyImport | generated |
-| **Trade clearing price** — how far a price moves | `guess`, quarantined behind `ITradeMarket` | [trade](trade.md) | Core, Content | generated |
+| **Trade clearing price** — how far a price moves | **`verified`** — the executable's own price writer, `0x005B8AD0`; the shipped `ProportionalTradeMarket` awaits its swap | [trade](trade.md) | Core, Content | generated |
 | **Favoured-partner ranking** | **a chosen rule**, half the manual's — by subsidy since v31, ties in id order; relations still missing | [trade](trade.md), [diplomacy](diplomacy.md) | Core | generated |
 | Merchant marine, and what limits it | `inferred` — the manual states the rules, the executable the cargo | [trade](trade.md) | Core, Content, LegacyImport | generated |
 | The fleet a power opens with | `inferred` — **all three skirmishes agree**, and the class is the executable's | [trade](trade.md) | Core, Content, LegacyImport | generated + local corpus |
@@ -425,7 +425,12 @@ Ordered by impact x uncertainty, not by ease:
    was a labelled placeholder and since v31 ranks by subsidy, pending relations. The prices themselves came from the
    game's own screen and are not guesses at all. **This entry is smaller than it
    looked**, and what remains of it now sits behind item 0's decompiler rather than
-   ahead of it. See [trade.md](trade.md).
+   ahead of it. **The decompiler answered the price half**: `0x005B8AD0` moves each
+   price the larger of an absolute and a 1% step, floored at 10% of the opening and
+   capped at 32,000, with six records pegged to their inputs — documented under
+   "Verified trade phase" in `../disasm/definitive-original-data.md`. What is left
+   of this item is the bidder ranking's relation scores and the work of swapping
+   the recovered curve into `ITradeMarket`. See [trade.md](trade.md).
 2. **Relation deltas** — diffuse, many small triggers, easy to get 80% right
    and never notice. Model as an enumerable event->delta table so the trigger
    set is auditable.

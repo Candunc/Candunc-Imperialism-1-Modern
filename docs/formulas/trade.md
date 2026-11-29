@@ -38,7 +38,7 @@ numbers. The split matters more than the average.
 | **The ship table** — order, cargo, sea zones, build bills, combat | **the executable's own naval and cost tables** |
 | The opening fleet | **corpus** — all three skirmishes agree; the class is the executable's |
 | A `ship` type index is 1-based | **corpus-corroborated** — see below |
-| **How far a price moves** | **a guess**, quarantined behind `ITradeMarket` |
+| **How far a price moves** | **recovered** — the executable's own price writer, `0x005B8AD0`; the shipped `ProportionalTradeMarket` is still the older guess pending its swap |
 | **Which bidder gets first refusal** | **half the rule** — by subsidy since v31; relations are still missing |
 | A minor nation's holds | **inference** — the manual says they own none |
 
@@ -111,12 +111,14 @@ That is much better support than tradability would otherwise have, and it is why
 commodity untradable** — the same shape `TechnologyDefinition.Cost` uses for "not for
 sale".
 
-**Oil and Fuel are on neither list, and that is an open question.** The manual says each
-row is one commodity and the screen shows a complete fifteen, which reads as *not traded*.
-The alternative is that the screenshot predates Oil Drilling. The data is taken as it
-stands; if play says otherwise it is a one-line content edit, and
-[technology.md](technology.md) has just made Oil Drilling purchasable so it is now
-answerable.
+**Oil and Fuel are on neither list, and the binary has now answered that.** The original's
+commodity manager carries seventeen live price records — the fifteen roster commodities
+**plus Oil and Fuel** — and Fuel's price is pegged at 3× Oil's
+([../disasm/definitive-original-data.md](../disasm/definitive-original-data.md),
+"Verified trade phase"). The manual lists simply do not enumerate them. Our content still
+treats both as untradable; flipping them is a one-line content edit each, but it changes
+what the market trades and wants its own soak run, so it stays a follow-up rather than
+riding in with this documentation.
 
 ## Ships
 
@@ -395,16 +397,23 @@ matched. Silence carries no information and drifting on it would invent a trend.
 
 ### `ITradeMarket` exists to quarantine one number
 
-The direction is the manual's. The **magnitude is a guess**, and the clearing price has been
-the oldest unknown on [`_index.md`](_index.md) since the scoreboard was written — it is
-genuinely emergent, since this turn's price shapes what countries offer, which sets this
-turn's price.
+The direction is the manual's, and the magnitude now is too: the executable's price writer
+is `0x005B8AD0`. Each turn a price moves by the **larger** of an absolute step and a 1%
+proportional step, sized by `(deficit-country count − Σ sellers eraBase^(surplus−1))`, floored
+at 10% of the opening price and capped at 32,000, and six of the seventeen records are pegged
+to other records' prices instead of clearing. Full derivation in
+[`../disasm/definitive-original-data.md`](../disasm/definitive-original-data.md),
+"Verified trade phase: the between-turn world-price rule". The rule is genuinely emergent
+either way: this turn's price shapes what countries offer, which sets next turn's price.
 
-`ProportionalTradeMarket` ships a deliberately plain rule: a fixed percentage step outside
-a dead band, bounded as a multiple of the opening price. **Every number in it is a guess**
-chosen to behave over a century, not to match the original. The floor is a *modelling*
+`ProportionalTradeMarket` still ships the **older guess** — a fixed percentage step outside
+a dead band, bounded as a multiple of the opening price — because a plain rule chosen to
+behave over a century is the safer default until the recovered curve passes the soak check
+below; the swap is tracked on the §4 entry of
+[`../disasm/wanted-values.md`](../disasm/wanted-values.md). The floor is a *modelling*
 safeguard rather than a rule about 1897: at zero a commodity would be bought and sold for
-nothing and every downstream figure would divide by it.
+nothing and every downstream figure would divide by it. The original floors prices too, at
+10% of the opening — so that particular guess happens to be real.
 
 A world may have prices and no market, and then it trades at the opening price forever.
 That separation is deliberate — the prices are transcribed and the curve is not, so they
@@ -533,8 +542,10 @@ the work duration was 1. Trade income buys improvement faster than the food supp
 
 ## Open questions
 
-- **The clearing price.** Still the oldest unknown here, and now load-bearing rather than
-  hypothetical. `ITradeMarket` is where a recovered curve goes.
+- ~~**The clearing price**~~ — **recovered**: `0x005B8AD0`, the larger of an absolute and a
+  1% step, floor 10% of opening, cap 32,000, six records pegged. What remains is work rather
+  than knowledge: swap `ProportionalTradeMarket` for the recovered curve, re-run the soak,
+  and say whether the 1.2-million revenue number survives.
 - **Relations in the bidder ranking.** Subsidies rank bidders since v31; relation scores,
   the other half, are not modelled. See [diplomacy.md](diplomacy.md).
 - ~~**Trade subsidies**~~ — **modelled at v31**, per pair and per deal. Toward a Minor
