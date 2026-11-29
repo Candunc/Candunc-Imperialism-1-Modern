@@ -203,13 +203,14 @@ then **healing**. A regiment that moved cannot attack (`AlreadyMoved`), so a reg
 acts once a turn.
 
 **The loss formula below is a placeholder.** The recovered loop sets its shape, but it is
-not the original's formula. The executable gives the loop's shape: the snapshot, the
-half-health test, attacker first, the 1-or-2 weight, mod 7, the artillery half branch, the
-[70, 80, 90, 90] scale and +35/+20. It does not say how those pieces combine, whether
-defence enters, or how a target is chosen. Every number that depends on the combination is
-chosen, and each will be replaced once the PC trace in `docs/disasm/wanted-values.md` §
-"Land battles" is done. The tests are built so that no test pins a casualty figure only the
-placeholder produces.
+not the original's formula. The original combination is now recovered: there is **no
+defence term and no target selection** — each army's eligible units feed one aggregate
+volley pool (`0x004A7E70`), and `0x004A8040` spreads a proportional share of the
+*opposing* army's pool over every eligible victim stack, both armies firing in full every
+round; see *Verified per-round volley sequence* in `docs/disasm/definitive-original-data.md`.
+Every number below that depends on the combination is chosen, and will be replaced when
+`StrategicBattleResolver` is rewritten. The tests are built so that no test pins a casualty
+figure only the placeholder produces.
 
 ### Checking an attack
 
@@ -243,8 +244,9 @@ rule sits behind `ITradeMarket`, works as follows:
 1. Snapshot every combatant's health. *(binary)*
 2. Loop while both sides hold a regiment with `health > snapshot / 2`. *(binary)* Stop after
    **20 rounds** regardless, and count that as a **defender win** (rule 17).
-3. Each round the attackers fire, then the defenders. The order is the binary's; firing in
-   sequence within a round is chosen. Within a side, regiments fire in id order, and every
+3. Each round the attackers fire, then the defenders; firing in sequence within a round
+   is chosen (the binary fires both armies' full volleys in the same round). Within a
+   side, regiments fire in id order, and every
    regiment above health 0 fires once:
    - `w` = 2 if `health > snapshot / 2`, else 1. *(binary)*
    - `m` = 1 + draw mod 7 (rule 18). For artillery, `m` = (m + 1) / 2 (rule 19).
@@ -307,8 +309,8 @@ The numbering continues from 6a.
 | 18 | The multiplier is 1 + draw mod 7. The mod 7 is the **binary's**; the +1 is chosen | half binary |
 | 19 | Artillery's half multiplier rounds up, (m + 1) / 2. The half branch is the **binary's**; the rounding is chosen | half binary |
 | 20 | +25% firepower per medal, linear, to match "roughly twice as powerful" at four medals | chosen |
-| 21 | The scale array is indexed by the 0-based round, clamped at 3. The array is the **binary's** | half binary |
-| 22 | The target is drawn uniformly from the opposing regiments above 0 | chosen |
+| 21 | The scale array is indexed by the 0-based round, clamped at 3. The array and the round indexing are **the binary's**; the binary applies the scale to a *victim's* loss, gated by `+0x3a` bit 0 (second army's non-cavalry units), not to the shot | binary; placement chosen |
+| 22 | The target is drawn uniformly from the opposing regiments above 0 | **chosen placeholder — moot**: the binary has no target selection at all (aggregate area volley, per-stack share) |
 | 23 | loss = max(1, shot × 5 / DEF). The 5 calibrates an even fight of Regulars to break in about four rounds | **chosen placeholder** |
 | 24 | Entrenchment is the entrenched DEF, so the manual's 20% is not applied twice; artillery never entrenches | chosen reading; artillery from the **release notes** |
 | 25 | The fort reduction, 10% a level and at most three levels, applies to artillery too | **manual** amount (3947–3959); the scope is chosen |
