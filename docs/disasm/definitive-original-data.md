@@ -191,9 +191,16 @@ province of the regiment's pending move order, and `-1` is "no order issued".
 on exactly one test — the unit's *own* sentinel word, `CMP word [EDI+0xC],-1;
 JZ 0x004A2160` at `0x004A1FEB` — and the branch body `0x004A2160-0x004A219B`
 reads only unit fields: health `word [+0x34]` `+100` if `<= 400` (`CMP AX,0x190`),
-else clamped to `0x1F4` = 500; then the immobile-type normalisation
-(`type < 7` and `unitTypes[type] + 0xA0 == 0` → `SetOrder(2, -1)`, whose
-destination `-1` leaves the unit healing-eligible). Nowhere in the pass is a
+else clamped to `0x1F4` = 500; then an order normalisation `SetOrder(2, -1)`
+for healed units of the seven great powers whose country object's `+0xA0`
+flag byte is clear — the gate (`0x004A2179-0x004A219B`) reads `CX`, loaded at
+`0x004A1FE7` as the unit's **owner country** word `+0x18` (same instruction
+pair that loads the sentinel), `< 7`, then
+`[[0x006A4370] + owner * 4] + 0xA0 == 0`, where `0x006A4370` is the
+runtime-initialised per-country object pointer array (zero at image load,
+indexed by country exactly as at `0x004D4439`/`0x005C26A0`, and the same
+`+0xA0` byte read by the elimination notification). The destination `-1`
+leaves the unit healing-eligible. Nowhere in the pass is a
 province owner or anarchy state read. The province index serves only to select
 the list head (`[game +0x10 → world] + 0x98 + idx * 0xA8`) and to key the grouped
 order record built for *ordered* units (record word `+0x10`). The effective-owner
@@ -271,9 +278,13 @@ form. Both fields are written together through two unit-vtable slots:
 - the army-manager pass at `0x004A5080` (thunk `0x00404BFB`) executes a stored
   move and clears: `MoveToProvince(unit+0x0C); SetOrder(0, -1)` at
   `0x004A5513`/`0x004A551C`;
-- the healing pass normalises immobile types: a regiment whose sentinel *is*
-  set, with type < 7 and clear per-type byte `unitTypes[type] + 0xA0`, gets
-  `SetOrder(2, -1)` inside `0x004A1F80` — kind 2 with no destination.
+- the healing pass also normalises the order of the units it heals: a regiment
+  whose sentinel *is clear* (it just healed), with owner country word `+0x18`
+  `< 7` and clear `+0xA0` byte on its country object (pointer array
+  `0x006A4370`), gets `SetOrder(2, -1)` inside the heal branch at
+  `0x004A2179-0x004A219B` — kind 2 with no destination. It runs on the
+  healing path only, after the health update and before the list advance
+  `MOV EDI,[EDI+0x14]` at `0x004A219E`.
 
 **Dispatch and intra-pass order.** The healing pass and the executor are slots
 `+0x2C` and `+0x30` of one army-manager vftbl at `.rdata 0x0064C928` — the
