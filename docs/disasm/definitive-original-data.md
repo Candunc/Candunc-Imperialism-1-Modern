@@ -229,6 +229,90 @@ The unattributed function at `0x005C4C60` is not the tactical resolver: its
 strings and caller form randomized battle-report prose. Do not use that range
 as evidence for tactical mechanics.
 
+## Verified land-battle loss arithmetic (`0x004A8040`)
+
+A 2026-11 decompilation pass closed the arithmetic of the loss routine sketched
+above. The routine is a thiscall of the army with three further stack
+arguments (`ret 0xc`): a battle-type index clamped to 0..3, an integer point
+pool, and an additive bonus. It is reached through thunk `0x0040170d`, which is
+called from exactly two sites, `0x004A39D2` and `0x004A39E4`, both inside the
+battle-round loop `0x004A3830` documented below. (An earlier version of this
+section claimed the thunk had no static callers; that was an off-by-one-page
+error in the scanning script's virtual-address mapping. Corrected 2026-11-28;
+any other "unbound" claim produced by that scan should be treated as suspect
+until re-checked.) The arithmetic below is verified from the instruction
+stream; the semantics of the pool and the bonus, and the battle-type index
+meaning, remain candidate.
+
+Weighting and eligibility are as documented above. The exact arithmetic:
+
+- `S` = sum over eligible stacks of the 1-or-2 weight. If `S == 0` the routine
+  returns without inflicting anything.
+- Rate `K = min(100, byte[army+0x09] + bonus) * (pool / S) / 100`, signed
+  integer division throughout. So each stack's loss base is its *share* of the
+  pool: a stack weighted 2 has a base exactly twice a stack weighted 1 before
+  the per-type tables.
+- Per stack, in order: `r = prng() % 7 + 7` (uniform 7..13; the PRNG is the
+  LCG `state = state * 0x343FD + 0x269EC3`, result `(state >> 16) & 0x7FFF`);
+  `x = r * K * weight / 10`; if the artillery flag byte at `0x00695428 + type`
+  is non-zero then `x /= 2`; then `x = trunc(x * f32[0x0064C718 + 4*type] *
+  f32[0x0064C888])` where the global float at `0x0064C888` is exactly `100.0`;
+  and finally, only when `+0x3a` **bit 0** is set, `x = scale[battle_type] *
+  x / 100` with the documented scale `[70, 80, 90, 90]`. The result is
+  subtracted from `+0x34`, capped at zero.
+- The 30 per-type float entries at `0x0064C718`, memory order, raw (each is a
+  fraction of the ×100 global, i.e. effective 0.05–0.50 per battle):
+  `0.0025, 0.0015, 0.002, 0.002, 0.0015, 0.002, 0.004, 0.005, 0.0025, 0.0015,
+  0.0015, 0.0015, 0.0015, 0.002, 0.003, 0.0035, 0.001, 0.0005, 0.0005, 0.0005,
+  0.001, 0.0005, 0.0005, 0.0005, 0.003, 0.0025, 0.001, 0.002, 0.0015, 0.0005`.
+- The artillery-flag bytes at `0x00695428`, first 30 ids, memory order:
+  `0,0,0,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,0,0,0` — ids 6, 7,
+  14, 15, 22, 23 halve (paired, eight apart, consistent with paired base/upgrade
+  unit rows; which unit names those ids carry is still open).
+- **Truncation means a small or low-share stack can take exactly zero loss.**
+  There is no minimum-one rule anywhere in this routine.
+- **No defence statistic enters this routine.** Losses are a share of the point
+  pool modulated by weight, the two per-type tables, and the round scale. The
+  current placeholder `loss = shot × 5 / DEF` has no counterpart here.
+
+### Verified battle-round loop (`0x004A3830`)
+
+The two call sites of the loss routine sit in a 570-byte function taking two
+army objects (`param_1`, `param_2`; each holds its unit list at `+0x14` and a
+walker cursor at `+0x18`). Verified behaviour:
+
+- Before rounds start, for every unit of both armies: `unit+0x3c = unit+0x34`
+  (battle-start snapshot), then a per-side list reset helper (`thunk` at
+  `0x004A3B30`, args `1`/`2`). For the second army the reset boolean is the
+  per-unit-type table byte `(&DAT_0064C808)[unit_type]` — a 30-entry byte
+  table adjacent to the loss-float table at `0x0064C718`.
+- Each army's `byte +0x09` is written here from the terrain table
+  `(&DAT_00695568)[terrain] * 4`, where `terrain` is the **signed char at
+  province-record offset `+3`** of the army's province
+  (`*(int*)(DAT_006A43D4 + 0x10)` = province array, stride `0xa8`). This
+  answers the open question of what writes the loss routine's
+  `byte[army+0x09]`: the battle initiator, from province terrain.
+- Round predicate: the loop scans units and continues fighting while one
+  exists with `(short)(unit+0x3c) / 2 < (short)(unit+0x34)` and `+0x3a`
+  **bit 1 clear** — i.e. more than half of the battle-start snapshot still in
+  the stack and the unit not flagged (bit 1 of `+0x3a` = out of battle). For
+  each such pairing the loss routine runs through the thunk.
+- When a side has no such unit, the surviving side's units (those with
+  `+0x34 > 0`) each gain `+0x38 += 35`, clamped to `400` — the per-battle
+  experience award in the same hundredths-scaled short whose naval counterpart
+  gains `xp * 3 / ship_count` per ship with a `499` clamp.
+- Both sides exhausted with no winner path ends through the battle-end helper
+  (`thunk` at `0x004A82B0`, called with `0` then `1`); a decided battle ends
+  with the same helper called with `0` and returns `1`.
+
+`0x004A3830` itself is reached through thunk `0x00406744`, which appears as a
+data pointer at `.rdata 0x0064C96C` (a dispatch table row; row meaning still
+open). The point-pool and bonus arguments are still attributed only to the
+call sites above (`thunk 0x004A3B30` resets and list helpers feed them; the
+pool's numeric origin is unresolved). Still wanted for the loss routine:
+which battle-type index (0..3) selects which scale entry, and the unit names
+behind the six halved type ids.
+
 ## Verified original map geometry
 
 The `UMap.cpp` coordinate routines establish a 108 Ã— 60 legacy cell grid. Internally, horizontal positions use a doubled coordinate, so the row-major cell index is `floor(horizontal_subcoordinate / 2) + 108 * y`; the vertical coordinate is bounded to 0 through 59. The six signed neighbor offsets are read from `0x00696E70` and `0x00696E80`.
