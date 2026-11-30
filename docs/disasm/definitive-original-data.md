@@ -183,10 +183,102 @@ The turn-processing pass at `0x004A1F80` iterates the original 384 province
 slots and their regiment lists. For a regiment whose source `+0x0c` word is
 `-1`, it adds exactly 100 to `+0x34`, capped at 500. The manual says that
 regiments which are not moving heal during their turn, which is consistent with
-this sentinel branch. The writer and full semantic name of `+0x0c` have not yet
-been recovered, so the exact executable-backed statement is the sentinel,
-amount, cap, and scheduling pass rather than a reconstructed movement-order
-model.
+this sentinel branch. The sentinel's full lifecycle is now recovered in
+*Verified order destination sentinel `+0x0C`* below: `+0x0c` is the destination
+province of the regiment's pending move order, and `-1` is "no order issued".
+
+## Verified order destination sentinel `+0x0C`
+
+The regiment word at `+0x0C` is the destination province index of the pending
+movement order; `-1` means "no order", and that is exactly the healing gate
+above. It pairs with the dword at `+0x08`, the order kind. The value space is
+a province index or `-1`, not a flag: every reader sign-extends
+(`0F BF 4? 0C`, 194 sites) and compares, and there is no compare-immediate
+form. Both fields are written together through two unit-vtable slots:
+
+- `+0x28` = `MoveToProvince` at `0x005C3200` (thunk `0x0040574A`);
+- `+0x34` = `SetOrder` at `0x005C2630` (thunk `0x004033AA`):
+  `mov [ECX+8],EAX; mov [ECX+0xC],DX; mov EAX,1; ret 8` — first argument is the
+  kind dword stored at `+0x08`, second is the destination word stored at
+  `+0x0C`. A `ret 4` no-op variant sits at `0x005C2610`, and the cancel helper
+  at `0x005C2660` zeroes the **kind** only (`mov EAX,[ECX+8]; sub EAX,2;
+  je …; mov [ECX+8],0`) — cancelling leaves a stale destination in `+0x0C`, so
+  only the paths below clear it back to `-1`.
+
+**Set — stamped at order issuance, not at execution:**
+
+- the land order applier at `0x004C2E9A-0x004C2EAB`:
+  `MoveToProvince(dest); SetOrder(7, dest)` — the regiment is relocated first
+  (which clears the sentinel) and the destination is then stamped back;
+- the stacked-unit applier at `0x004C1E2F-0x004C1E39`: per unloaded regiment
+  `MoveToProvince(dest); SetOrder(0x0A, dest)`;
+- both applier pairs co-occur as handler entries in five sibling `.rdata`
+  tables at `0x00650960`, `0x00650B28`, `0x00650C90`, `0x00650DF0` and
+  `0x00650F50` (row pitch `0x1C8`) — one row per order-issuer class;
+- the 0x14-byte order record (record vftbl `0x0066A9A8`) mirrors the
+  destination in its own `+0x0C`: constructor `0x005AE041` stores kind `0x0A`
+  at `+0x4` and the destination at `+0xC`; setter `0x005ADD90` stores kind and
+  destination (`+6 = 4`, or `3` when the kind is 5);
+- scenario/AI spawns construct units that already hold an order: the derived
+  constructors `0x005C2940` and `0x005C2F50` (thunks `0x00404B33` and
+  `0x00407A72`) take order arguments and have 12 + 22 static call sites
+  (`0x004D992E`, `0x004DA49B`, `0x004DAD64`, `0x004DFE5F`, `0x0054A7B6`,
+  `0x005825AA`, `0x00598BEB`, …).
+
+**Clear — back to `-1`:**
+
+- the unit base constructor `0x005C2530` at `0x005C25B8`: every new regiment
+  starts order-free; there is no reset method on a live unit (no thunk targets
+  the constructor);
+- every insertion path inside `MoveToProvince` itself (`0x005C32D0`,
+  `0x005C332B`, `0x005C3381`, all `66 C7 4? 0C FF FF`): physically relocating a
+  regiment always erases the stamp — which is why both appliers re-stamp
+  immediately after moving;
+- the conflict executor (army-manager vftbl slot `+0x30`, `0x004A2390`): it
+  groups regiments by destination and country, and for every group whose
+  destination province's recorded controller (manager `+0x1C` country array) is
+  the group's own country it re-enters the province (`+0x28` call at
+  `0x004A2458`) and clears with `SetOrder(0, -1)` (`+0x34` call at
+  `0x004A2461`). Groups with a foreign destination branch to the attack
+  grouping at slot `+0x38` (`0x004A3200`);
+- the army-manager pass at `0x004A5080` (thunk `0x00404BFB`) executes a stored
+  move and clears: `MoveToProvince(unit+0x0C); SetOrder(0, -1)` at
+  `0x004A5513`/`0x004A551C`;
+- the healing pass normalises immobile types: a regiment whose sentinel *is*
+  set, with type < 7 and clear per-type byte `unitTypes[type] + 0xA0`, gets
+  `SetOrder(2, -1)` inside `0x004A1F80` — kind 2 with no destination.
+
+**Dispatch and intra-pass order.** The healing pass and the executor are slots
+`+0x2C` and `+0x30` of one army-manager vftbl at `.rdata 0x0064C928` — the
+table whose `+0x28…+0x60` slice the earlier "handler thunk array at
+`0x0064C95C`" note describes. Its slot `+0x28` (`0x004A1E40`) is a
+self-dispatch wrapper: in the normal branch it calls `+0x2C` (healing and
+order grouping), sets manager `+0x10 = 1`, then calls `+0x30` (the executor),
+so recovery runs **before** order execution on the same object; when the game
+setting word `[*0x006A20F8] + 0x44` equals 2 it instead calls `+0x34` and the
+game object's slot `+0x44`. The vftbl is installed only by the factory at
+`0x004A1823`/`0x004A1874` (`push 0x3A8` allocation, `word [+0x31C] = -1`) and
+returned by the getter at `0x004A182C`; no dword, thunk or call anywhere in
+the image references the factory, the getter, or the wrapper thunk
+`0x00408D00` (whole-image unaligned scan). The manager is therefore
+instantiated and driven dynamically, and the turn-phase call site of slot
+`+0x28` is not statically recoverable.
+
+**Excluded lookalikes.** `0x005C29F0` also stores to `+0x0C`
+(`66 89 51 0C` at `0x005C2A59`), but its `EDX` is the constant 3 from the
+prologue `mov EDX,3` — a template initialiser, not an order stamp. The
+`mov word [+0xC], 1` sites in dialog-widget constructors
+(`0x004C59E3`, `0x004C6264`, `0x004C630F`, vftbls `0x00650A70`/`0x00650E90`)
+are unrelated widgets that happen to share the offset.
+
+The observable who-heals rule the sentinel implements is: a regiment recovers
+at conflict processing if and only if no issued order has stamped a
+destination on it since the last clear. That keys on order **issuance** (the
+applier stamps), whereas the reimplementation heals regiments "not named in an
+accepted move or attack" (rule of `docs/formulas/army.md` *Healing*). The two
+agree whenever a rejected order is also un-stamped, and diverge otherwise; the
+intra-pass order (recovery before execution, above) differs from the chosen
+rule-29 timing (healing after the battles).
 
 ## Verified strategic auto-resolution loss loop
 
