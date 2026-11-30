@@ -390,7 +390,15 @@ only the site's own zone, and **the path has no length limit**: they "move direc
 seas", and the fleet already sailed there. Whether the original makes them embark on the site's
 coast is a trace target.
 
-**Capacity (chosen rule 33 — a placeholder).** A site carries **Σ over its live fleets of count ×
+**Capacity (chosen rule 33 — a placeholder; the original's source is recovered).** The binary
+aggregates transport capacity **per country** from the naval table's Cargo field (Trader 2,
+Indiaman 4, Clipper 4, Paddlewheeler 8, Freighter 16, warships 0) — never from build-bill
+armaments, never per site — and the landing path spends it with a random hull draw against a
+per-engagement demand; see *Verified transport capacity* in
+[`../disasm/definitive-original-data.md`](../disasm/definitive-original-data.md). The demand's
+unit is still untraced, so the site-scoped armaments model below stays as the chosen rule until
+that lands; what is settled is that rule 37's commodity keying has no counterpart in the
+original's capacity read. A site carries **Σ over its live fleets of count ×
 the armaments in the hull's build bill**; a merchant's bill holds none. A landing's **load** is Σ
 of its regiments' `arms`, a type with none (a General) counting 0. Capacity is **per site per
 turn**, spent **cumulatively** by the landings through it in resolution order, and a landing that

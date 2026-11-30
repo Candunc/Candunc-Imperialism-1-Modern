@@ -1089,6 +1089,28 @@ The tactical-completion path applies, after writing the control field:
   capture eliminates through the display-annexation model; a power can only
   have its capital in a province it owns ancestrally).
 
+## Verified transport capacity: the naval table Cargo field, per-country pool
+
+**Where capacity comes from.** Transport capacity is the naval table's own Cargo field — row offset `+0x14`, absolute `0x0069811C` — and nothing else. A whole-`.text` unaligned dword scan (positive control: the verified tier read at `0x0055AD32`) and Ghidra DATA xrefs agree that `0x0069811C` has **exactly one** reader in the executable: the 22-byte accessor at `0x00550E70` (`MOVSX EAX,[ESP+4]; LEA EAX,[EAX+EAX*8]; MOV AX,[EAX*4+0x69811C]; RET` — `type*9` dwords = `type*0x24` rows). A sibling helper at `0x00550E60` (`type*9` with no table read) is dead: zero references. So the original never sums armaments from build bills and never consults the armaments commodity for transport capacity; army rule 33's model was a placeholder.
+
+**Who reads it.** All eight consumers go through the accessor's thunk `0x00404D36` (call sites `0x4B4324`, `0x4B4411`, `0x4B4421`, `0x4B444F`, `0x4C95CF`, `0x4DD150`, `0x4E2C7D`, `0x4E7820`):
+
+| Function | Role |
+|---|---|
+| `0x004B4310` | Average `Cargo × 10` over a fleet's 14-type count array at `+0x5C` (returns 1 for an empty fleet); feeds the "does an undamaged ship fight" percentage in `0x00557F10` |
+| `0x004B4390` | The transport allocator — see below |
+| `0x004C9150` | UI-side per-type cargo display path |
+| `0x004DD140`, `0x004E7810` | Bake the country capacity scalars — see below |
+| `0x004E2B70` | Naval report pass: sums `Cargo × count` and emits message ids `0x2749`/`0x2716`/`0x271A`/`0x2718`/`0x2748` |
+
+**Per country, not per site or task force.** `0x004DD140` computes `Σ_t cargo(t) × count(t)` over the 14 ship-type counts at `*(TCountry+0x894) + 0x5C + 2t` and stores it into the shorts `TCountry+0xA4` **and** `+0xA2`. `0x004E7810` does the same and additionally clears `+0xB0`, the dwords `+0x844` and `+0x840`, 23 shorts at `+0x1C6`, and a 23×16 dword grid at `+0x280`. They are vftbl slots `+0x164` (11 call sites — on roster changes) and `+0x168` (31 call sites — full per-country refreshes; entries at `0x653A9C`, `0x6541EC`/`0x6541F0`, `0x65B1DC`, `0x65B534`, `0x65B88C`, `0x65BBE4`). The `*(TCountry+0x894)` record is the country's ship-count-by-type container (written once at `0x4DEA05`: `MOV [ESI+0x894],EDI`).
+
+**How the landing path spends it.** Inside the engagement scan `0x00558960` (MR !4's two-pass naval turn pass), each engagement record is fetched through the country's engagement-list vftbl slots `+0x1B4` (count) and `+0x1BC` (element getter at `0x004DDEB0`, which reads the list at `TCountry+0x850+slot*4`, dereferences the element through its own vftbl `+0x2C`, and writes the element's words `[0]`/`[+2]`/`[+4]` plus its **dword at `+0x8`** — the transport demand — into four out params). When the engagement flag `dword [ESP+0x38] & 3` is non-zero and `[ESP+0x338] == 1`, the scan zeroes 14 allocation words at `[ESP+0xA4]` and calls the allocator `FUN_004B4390(this = *(TCountry+0x894), demand, alloc)` — its **only call site in the binary** (`0x558DEC`). The allocator loops while transports remain and `load < demand`: it picks a type uniformly at random among firepower-0 types (`0x00550D80` reads naval field 0), breaks on the partial-hull branch (`demand < cargo(t) && cargo(t)-1 < rand()%demand`), then `alloc[t] += 1`, **decrements the country's own count** at `+0x5C+2t`, and `load += cargo(t)`; it returns `min(load, demand)`.
+
+**Spend, tally, and trial rollback.** After the allocation: the report record count word `[ESP+0x30C] = allocated + 1` (plus 1 more when flag bit 1 is set); `0x00558E39` calls `FUN_004DDCF0(idx, −allocated)` which does `TCountry + 0x198 + idx*2 += delta` (verbatim at `0x4DDCF0`, guarded `idx < 7`), so the per-engagement tally is spent cumulatively; the report array is sized `demand + 6 × allocated` (`[ESP+0x88]`). When flag bit 1 is set the loop `0x55922D–0x55926B` adds `alloc[t]` back into `*(TCountry+0x894)+0x5C+2t` — the hull draw is **a trial in that mode** — followed by the opposite tally `FUN_004DDCF0(idx, +allocated)` at `0x559287`. The `TCountry+0x840`/`+0x844` dwords are decremented by `demand × [ESP+0x40]` at `0x55954B`/`0x55952F` under the same `idx < 7` guards.
+
+**Still open around this path.** The producer that writes the demand into engagement-record dword `+0x8` was not traced, so its unit (regiment count vs capacity points) is unconfirmed; the semantics of engagement flag bits 0/1 in `dword [ESP+0x38]` (which pass allocates for real vs trials) and the lifetime of `+0x840`/`+0x844` across the turn remain unresolved. What *is* settled: capacity is the naval-table Cargo field aggregated per country — never per site, never per task force, never from build bills.
+
 ## Additional cost-table leads
 
 The `UCity.cpp` constructor creates these records as generic cost objects. Methods at `0x004B7080`, `0x004B7210`, and `0x004B7320` calculate availability, deduct commodities/cash, and produce order costs.
