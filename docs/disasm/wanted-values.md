@@ -366,16 +366,18 @@ None of these blocks anything. All live in content, so correcting one is an edit
 | Improvement, Level III | 3,000 | owner's recollection. **Levels I and II are corroborated at 100 and 1,000; III is not** |
 | Rail across mountains | 300 | **the one ground the price list does not price**; we reuse swamp's figure |
 | Civilian work turns | 3 | observed play, applied to every civilian type |
-| Civilian price at the University | 1 expert + 2 paper + $1,000, every type | **expert is the manual's; paper and cash are guesses** (`docs/formulas/university.md`). **Wanted: trace the selector of the `0x00695C50` block below** — if it is the University's table, its per-type cash replaces the flat $1,000 |
+| Civilian price at the University | ~~1 expert + 2 paper + $1,000, every type~~ **per-type cash** | **RECOVERED** — the `0x00695C50` block **is** the University's table; its selector is traced (`TCity` ctor `0x004B2570` loop `0x004B2A27…0x004B2A5F` → records at `TCity+0x16C+i`, i **0-based** `civi` ids, labelled `"University: "` by `0x004BCAF0`). Every type: 1 expert (tier word 4) + 2 paper (commodity 10 × 2); cash 1,500 / 500 / 1,000 / 1,000 / 2,000 / 1,000 / 1,000 / 2,000 / 5,000 in memory order. See *The price is recovered* in [university](../formulas/university.md). **Pending: the importer edit** — `CreateUniversityPrice` still charges the flat $1,000 |
 | ~~Migration cost per worker~~ | 1 each of canned food, clothing, furniture | **RECOVERED** — the help resources state the conversion outright, and the guess was right |
 
-**A candidate for the depot and the port.** The `0x00695C50` block holds nine cost records,
-each 2 paper plus an expert worker, with cash values 1,500 / 500 / 1,000 / 1,000 / 2,000 /
-1,000 / 1,000 / 2,000 / 5,000. Nine is also the number of civilian types, and 2 paper plus
-an expert worker is exactly the University's price for one. **This is a candidate, not an
-answer** — the owning action label is unresolved, and reading it as the civilian purchase
-list would explain the first figure matching our remembered depot cost only by coincidence.
-Worth tracing the selector before anything is moved.
+**Resolved: the `0x00695C50` block is the University's, not the depot's.** It holds nine
+cost records, each 2 paper plus an expert worker, with cash values 1,500 / 500 / 1,000 /
+1,000 / 2,000 / 1,000 / 1,000 / 2,000 / 5,000. The selector is now traced: the `TCity`
+constructor `0x004B2570` bakes the records into `TCity+0x16C…+0x18C` at load, and the
+taskbar updater `0x004BCAF0` (`UCityDialogs.cpp`) prints their pending total beside the
+literal `"University: "`. The depot/port reading is dead: the armory sibling at
+`TCity+0x148…` carries the `"Armory: "` label in the same function, and no construction
+path reads this block. The depot/port cash figures stay owner's recollection — see §9(a)
+for what the construction path turned out to be.
 
 Also useful if it falls out: **whether oil and fuel are tradable.** They appear on neither
 the trade roster nor the manual's untradable list, and we currently treat both as untradable.
@@ -478,11 +480,15 @@ waiting on the binary.
 
 | Target | Question | What it replaces |
 |---|---|---|
-| (a) The Engineer construction dialog's price lookup | What a fort level costs, and whether the price rises per level. The nine-record block at `0x00695C50` is a **candidate only**; its selector is untraced | `fortCashCost` = $2,000, engineer rule F5 — **a guess with no evidence at all**, the port's figure reused |
+| (a) The Engineer construction dialog's price lookup | What a fort level costs, and whether the price rises per level. **Still open, but four dead-ends are closed.** The nine-record block at `0x00695C50` is **ruled out** — §5 proved it the University's table (`"University: "` label at `0x004BCAF0`). Ruled out too: (i) the six commodity-requirement tables — they are the **ship build costs at `0x00695B50…0x00695BF0`** already published in *Verified naval material costs* above (readers `0x004B86D0`/`0x004B8800`/`0x004B8B80`, billing city warehouse words `+0xBC…+0xD6`, never the treasury); (ii) the price-shaped dwords `2,500 / 2,500 / 2,500 / 5,000` at `0x00695C2C…0x00695C3E` — a whole-image dword scan finds **zero** references to any address in `0x00695C00…0x00695C50` (a `.text` scan over the wider `0x00695B00…0x00695C50` finds nothing but the six ship-table bases); (iii) `TEngineerDialog` (RTTI `0x00651350`, size `0x6C`, ctor `0x004D04B0`) — a thin shell of three sub-controls owning **no price array**, created dynamically through its RTTI create thunk `0x004016B3`, which has no static caller. Leading remaining lead: the two order objects at `TCity+0x100`/`+0x104` (vftbls `0x0064F7F0`/`0x0064F848`, built in the same ctor) and the dialog's dynamic vftbl chain | `fortCashCost` = $2,000, engineer rule F5 — **still a guess**; the binary offers no support either way *yet* (a fort-level cash term has been searched for and not found in any traced cost path) |
 | ~~(b) The elimination path after the capture writer~~ | ~~What happens to an eliminated power's fleets, treaties, warehouse, treasury and units. Do its ships sink, pass to the conqueror, or stay in limbo?~~ — **RECOVERED** as `0x004DE860(loser, conqueror)` (country vftbl `+0x50`): **ships sink** — `0x00557210` destructs every registry record owned by the loser (task forces, ships; no transfer, no limbo); **treaties die both ways** — 23×23 relation matrix row+column cleared, every subsidy word `0xFFFF`, attitudes 100, trade-policy matrix cleared; **treasury `+0x10` is zeroed** — rule 41 contradicted; sites/cities of the loser become ownerless (`0x00518470`, type 7..0x16 → `site+0x18 = -1`); and the loser's remaining provinces are **annexed into the conqueror by display code** (`+0x0E := conqueror+100`, effective-owner `0x00514290`), not left anarchic. No warehouse-stock write is visible; the 17 per-country sub-managers `+0x850…+0x890` and item container `+0x89C` are destroyed [contents unattributed]. Land rosters and civilians are not touched by the handler. See *Verified post-capture control synchronisation and elimination* | rules 40–42 and 46: 40's ship-sinking **confirmed**, 41 **contradicted** for the treasury, 42 **confirmed**, 43's per-province anarchy **contradicted** (display-annexation model instead), 46 untested |
 | ~~(c) The healing pass~~ | ~~Whether regiments in an anarchic province heal~~ — **RECOVERED**: the healing pass `0x004A1F80` (army-manager vftbl slot `+0x2C`, thunk `0x00405006`) has **no owner-state guard at all**. The heal branch `0x004A2160` is entered on the single test `word [unit+0x0C] == -1` (`0x004A1FEB`) and reads only unit fields (`<= 400 → +100`, else clamp 500; healed-unit order normalisation `SetOrder(2,-1)`, keyed on owner country `word [unit+0x18] < 7` and clear `+0xA0` on the country object at `[[0x006A4370]+0x18*4]`); the province index only selects the regiment list and keys the ordered-unit group record, and the one effective-owner call `0x00514290` runs *after* all 384 provinces to refresh the executor's `manager+0x1C` mirror, gating nothing. **Regiments in anarchic provinces heal.** A whole-image fingerprint scan (`mov word [+0x34], 0x1F4`) finds no other heal site (the two other stores, `0x005C2D34` and `0x005C2E5D`, are spawn-time initial health in constructors `0x005C2CB0`/`0x005C2DF0`). See *Verified regiment health and recovery* | army rule 47's "They still heal": **confirmed** — no guard to replace |
 
-**Wanted once traced:** (a) is a content edit in `LegacyWorldConverter.CreateStandardConstruction`;
+**Wanted once traced:** (a) is still open: the question has **narrowed** — the block once
+hoped for is the University's, the ship-material tables are published, and the engineer
+dialog is a shell, so a `fortCashCost` must live in the dialog's dynamically-created
+control chain or in an as-yet-unlocated table; `LegacyWorldConverter.CreateStandardConstruction`
+stays gated on that.
 (b) is now traced — the replacement of `EliminationPlanner.Eliminate` is unblocked and the
 corrections it must apply are in the row above and in *Verified post-capture control
 synchronisation and elimination*; (c) is now traced — `LandBattlePlanner.Heal`'s `!acted`

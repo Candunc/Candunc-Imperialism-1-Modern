@@ -1091,9 +1091,9 @@ The tactical-completion path applies, after writing the control field:
 
 ## Additional cost-table leads
 
-The `UCity.cpp` constructor creates these records as generic cost objects. Methods at `0x004B7080`, `0x004B7210`, and `0x004B7320` calculate availability, deduct commodities/cash, and produce order costs. Their owning action/list labels remain unresolved:
-- `0x00695C50`: 9 records; each is 2 paper + expert worker, with cash values $1,500, $500, $1,000, $1,000, $2,000, $1,000, $1,000, $2,000, and $5,000.
-- `0x00695CDE`: 7 records with stored IDs 1-7; all fields duplicate authoritative army records 1-7.
+The `UCity.cpp` constructor creates these records as generic cost objects. Methods at `0x004B7080`, `0x004B7210`, and `0x004B7320` calculate availability, deduct commodities/cash, and produce order costs.
+- `0x00695C50`: **RESOLVED — the University price table.** The constructor's loop `0x004B2A27…0x004B2A5F` walks these 9 records while `record[+0x02] != -1` and builds them at `TCity+0x16C+4*index` (**0-based** civilian ids 0…8, matching the scenario `civi` numbering; the armory block below is 1-based by contrast). The taskbar updater `0x004BCAF0` (`UCityDialogs.cpp`) prints their pending sum beside the literal `"University: "`; completion `0x004B73B0` (per-turn pass `0x004B3B40`, a nine-record loop over `+0x16C`) raises `TCity+0x4A + 2*key` and creates the civilian, with a type-specific branch at `key == 4` (Engineer). Each record is 2 paper (commodity 10 × 2) + 1 expert (worker tier 4), with per-type cash values $1,500, $500, $1,000, $1,000, $2,000, $1,000, $1,000, $2,000, and $5,000. See *The price is recovered* in `docs/formulas/university.md`.
+- `0x00695CDE`: 7 records with stored IDs 1-7; all fields duplicate authoritative army records 1-7. This is the **Armory** array `TCity+0x148…` (label `"Armory: "` in the same taskbar function).
 
 ## Still candidate
 
