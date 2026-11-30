@@ -166,9 +166,9 @@ byte and maps it to the manager's effective country/control code. The automatic
 battle path writes the selected side's country code to that field, and the
 tactical-completion path at `0x004A5CA0` does the same. This proves that battle
 resolution updates the army manager's dynamic province-control state. The
-source map-owner byte's corresponding update and the complete player-facing
-capture consequences remain unrecovered, so this is not yet a complete capture
-rule.
+owner-byte update and the elimination consequences are recovered in
+*Verified post-capture control synchronisation and elimination* below; the
+map `+0xB8` `SetProvinceOwner` body itself remains the one unresolved link.
 
 ## Verified regiment health and recovery
 
@@ -872,6 +872,184 @@ true, hull points tick by 1–2 per hit while field 3 is 600–2800) **or** when
 `pct ≤ prng() % 100`, else 1; combined with the accumulator that divides
 `(x*100 + hull)` by field 2, this is the engage/disengage roll — its exact effect
 on whether `0x0055A780` is called at all is the next thing to pin.
+
+## Verified post-capture control synchronisation and elimination
+
+A 2026-11 pass traced what happens **after** the control field is written at
+`0x004A5CA0` (tactical completion), `0x004A3830` (auto-resolver) and `0x004A3200`
+(undefended capture): none of those writers touches the map owner byte. All
+capture consequences — the owner-byte update, the capital, and the elimination
+of a captured capital's owner — run in a separate synchronisation pass, and the
+destruction of an eliminated power's everything runs in one handler reached only
+from that pass.
+
+### The synchroniser `0x004A3BC0` (army-manager vftbl `0x0064C928` slot `+0x48`)
+
+The capture writers only set `mgr+0x1C + 2*province := winner's country code`.
+A later manager pass — reached through slot `+0x48` (thunk `0x00405808`, stored
+into a `DAT_006A2158`-linked object at `0x0041302A` / `0x0049DE7A`; its exact
+turn-loop position was not pinned this pass, `[unverified]`) — reconciles every
+province: for each of the 384 province records, read the map owner byte; if it
+is neither `-1` nor the control word, apply, in order:
+
+1. **Dependency gate** (`0x004A3C20`): skip this province while
+   `country[owner].display(+0x0E) - 200 == control` (`0x004D7D20`). A province
+   already attributed to the very country it would move to does not move —
+   the colonial-owner block.
+2. **Annexed-owner guard**: skip while `control < 7 && owner > 6` and
+   `country[owner].display(+0x0E) == -1` and (`country[control]` is not an
+   alive player through `0x00581280`, or `country[control].display` lies in
+   `100..199`).
+3. **Capital loss**: if `country[owner].capitalProvince()` — getter vftbl
+   `+0x40`, `0x004D7E10`: `[+0x88]` capital site record, `+0x14` province index
+   — equals this province, call country vftbl `+0x4C` (`0x004E21B0`): the
+   capital-loss event path (report record via `0x004D7B20`, and when the new
+   owner's `+0x8D1` is below 3 a `+0xB8(9, ...)` notification into the new
+   owner). No per-country capital *clear* field is written here; the capital
+   record's own province is what changes ownership.
+4. **Ancestral-capital annexation**: else if `byte+1`'s (the province's second
+   owner byte) `capitalProvince()` equals this province, call
+   `country[byte+1].+0x50(control)` — **that is the elimination entry point**,
+   `0x004DE860`, below. So a power is eliminated exactly when a province
+   holding the *ancestral* capital of the recorded owner is captured under the
+   other owner byte — the annexed-capital case.
+5. **Owner byte**: `map.*DAT_006A43D4 vtbl +0xB8(province, control)` at
+   `0x004A3CEC` — the `SetProvinceOwner` dispatch — and set `mgr+0x39A = 1`
+   (a dirty/pass byte; `0x00591A80` clears it). **The body behind `+0xB8` is
+   still unresolved**: every reach is through the map-object vtable and no
+   constructor storing that vftbl was found statically. The arguments
+   (province index, new control code) and the call site are verified.
+
+Provinces whose owner byte is `-1` are **skipped** — the synchroniser never
+creates or clears anarchy. Combined with the effective-owner routine `0x00514290`
+(verified below), the binary's anarchy model is: anarchy is simply
+`owner == -1`, and no capture pass ever writes `-1`.
+
+### The effective-owner model (`0x00514290`)
+
+`0x00514290(province)` maps a province to the country that *controls* it for
+game logic, and it is the routine the army manager seeds its control field
+from (`0x004A229D`). Country `+0x0C` is the country's own display code,
+country `+0x0E` is its **display/ownership attribution code**:
+
+* `display < 100` — the country is itself;
+* `display == 100 + X` — the country displays and scores as **annexed into** X;
+* `display == 200 + X` — the country is a **dependency/colony** of X
+  (`0x005814A0` returns `X - 200` for a code ≥ 200).
+
+`0x00514290` therefore returns `display - 200` when `display > 199`,
+`display - 100` when `display ≥ 100`, else the owner's `+0x0C`. This is the
+binary's answer to "owner byte vs. who owns it": the owner byte never changes
+on annexation — only the *display code* of the recorded country changes.
+
+### Elimination: `0x004DE860(loser, conqueror)` (country vftbl `0x0065BA80` slot `+0x50`)
+
+Reached from the synchroniser's ancestral-capital branch **and** directly from
+a unit-registry sweep at `0x00557594` (a country object with empty subentries
+eliminates itself — the no-provinces-left case). Its full effect list, in
+execution order, all static-verified:
+
+1. `0x0055C9F0(0x1D, loser, 7, 0)` — scenario/event hook 29 (event dispatch
+   core `0x0055C1C0`; event 29's UI meaning not traced, `[unverified]`).
+2. `0x004F24A0(loser)` — rebuild the loser's rows/columns of the attitude
+   matrix in the diplomacy manager (computed values for in-play countries:
+   `0x5A/4`, `0x6E` or `0x96`, or a copy of another row).
+3. **`loser.display(+0x0E) := conqueror + 100`** — the eliminated power's
+   provinces are **annexed into the conqueror in display**: every province
+   whose owner byte is the loser now resolves to the conqueror through
+   `0x00514290`. The conqueror keeps it this way: no `+0x64` reset pair exists
+   (`0x004E0230` sets `display := self+0x0C + 200` **only** for the
+   declare-colony action). There is no per-province owner-byte rewrite and no
+   anarchy anywhere in the elimination path.
+4. For every other in-play country: `+0x68(loser, 100)` — attitude reset,
+   subsidy-toward-self vector zeroed (`0x004DE8E0`).
+5. `0x004EEF50(loser)` — clear the loser's row **and column** of the 23×23
+   relation matrix (diplomacy manager `+0x1402`); if the loser was a
+   dependency (`display ≥ 200`), its relation to its effective owner becomes 2.
+   **All treaties die both ways.**
+6. **Treasury: `loser+0x10 := 0`.** The treasury word the subsidy pay-gate
+   reads is zeroed outright. Subobjects `+0x94/+0x98/+0x9C` are deleted.
+7. Words `+0xA2, +0xA4, +0xA6, +0xA8, +0xAC (subsidy total), +0xB2` zeroed.
+8. **Subsidies: all 23 words `+0xE0 + 2*country := 0xFFFF` ("none", the raw
+   14-bit value, per the subsidy notes)**; war/attitude flags `+0x8A0 + i := 0`;
+   attitude words `+0xDA` array `:= 100`.
+9. **Trade: the goods-policy matrix is cleared** — 16×23 pair rows zeroed both
+   directions (all export/import/boycott policies die both ways).
+10. `+0x840/+0x844` zeroed; subobjects `+0x848/+0x84C` deleted.
+11. Vftbl `+0x170` (`0x004DD310`): delete-and-null **17 sub-managers** at
+    `+0x850 … +0x890`.
+12. `+0x894` deleted; vftbl `+0x294` (`0x004DE810`) drains the item container
+    `+0x89C` (each item `+0x30` then destructor).
+13. For each other in-play country j: diplomacy `+0x74(loser, j, 6)` and
+    `+0x28(loser, j, 0x31)` (relation reset + treaty-closed record), a
+    `+0x94(loser, 0x131)` notification to j when j's `+0xA0 == 0`, loser
+    attitude `+0x48(j, 100)`, and **`loser.+0x1D4(j, 0xFFFF)` — the subsidy
+    setter clearing every subsidy the loser paid**.
+14. The same reset pass over the 17 recorded country slots at `0x006A429C`
+    (treaty-closed records `0x6E`/`4` for slots resolving to the loser,
+    `0x31`/`6` otherwise; attitude 100 and subsidy `0xFFFF` each).
+15. **`0x00557210(loser)` — every unit-registry record whose owner is the
+    loser is destructed** across the two global registries `0x006A3EBC` /
+    `0x006A3EDC` (destructor vftbl `+0x1C`) plus the third per-object list.
+    **Fleets sink: task forces and their ships are destroyed, they do not pass
+    to the conqueror and do not stay in limbo.** Land rosters and civilians are
+    **not** touched by the elimination handler itself (see caveat below).
+16. **`0x00518470(loser)` — every site record whose type byte lies in
+    `7 … 0x16` and whose owner (`site + 0x18`) is the loser is set to `-1`:
+    cities, colonies and landing sites become ownerless**, each with an
+    `0x004E7F40` update. This is the only place the elimination path writes an
+    ownerless record — sites, not provinces.
+17. When the game flag `*0x006A4498 + 0x44` (multiplayer) is set,
+    `0x0054A340("name", loser, -3)` — the player-list removal notification.
+
+**Caveat (the one unresolved link).** The province *owner byte*, civilians and
+fort levels are owned by the map object behind vtable slot `+0xB8`; its
+constructor was not found statically (all reaches are vtable dispatches), so
+"previous owner's civilians die on capture" is **neither confirmed nor denied**
+by this pass — no civilian or fort write exists anywhere in the capture
+synchroniser or the elimination handler that is visible statically. Rule 27's
+manual-sourced civilian kill remains manual-only.
+
+### Retreat, surrender, and the winner moving in (capture aftermath, `0x004A5CA0` branches)
+
+The tactical-completion path applies, after writing the control field:
+
+* **Loser**: `0x004A35E0` — build a pool of **at most 12** adjacent provinces
+  whose control word still equals the loser's code (`0x004A42D0` adjacency scan),
+  then for each surviving regiment: if the type-table byte
+  `LAB_00695527_1[type]` is nonzero it is **removed** (surrender); otherwise it
+  moves to a **uniform random pick** `prng() % count` from the pool. With an
+  empty pool, every unit with `+0x1A != 0` is destroyed instead. So the retreat
+  destination is **random among own neighbours**, not lowest-id, and
+  surrender-vs-retreat is a **per-type table flag** (`+0x1A == 0` types —
+  the native/irregular class — are removed outright with no pool at all).
+* **Winner**: `0x004A37B0` — every winner regiment with `+0x1A == 0` moves its
+  `+0x04` location to the captured province and resets its `+0x08/+0x0C` order
+  pair to `0/-1`.
+* The undefended-capture path `0x004A3200` additionally refuses the attack when
+  the defender resolves to a dependency of the attacker (`country[def].display
+  >= 200` and the effective owner equals the attacker's own code, or
+  `display - 200 == attacker`), sets `mgr+0x39A = 1`, and writes the control
+  word directly at `0x004A3385`.
+
+### Corrections this forces on the chosen rules
+
+* `EliminationPlanner.Eliminate` (rules 40–42, 46): the binary **destroys**
+  fleets (rule 40's guess direction is right), **zeroes the treasury** (rule 41
+  says treasury stays — **contradicted**), clears every treaty/subsidy/trade
+  policy (rule 42's direction is right), and **annexes the loser's provinces
+  into the conqueror via the display code** — the remake's "the rest stays
+  theirs, in anarchy" (rule 43) has no counterpart: anarchy is only
+  `owner == -1`, which no capture path ever writes.
+* Rule 26 (retreat to lowest-id neighbour, else surrender): destination is a
+  **random** own neighbour (pool capped at 12); surrender-vs-retreat is decided
+  by the type table, and units with no own neighbour are **destroyed**, not
+  surrendered.
+* The capital is not "cleared": the capital site record's province changes
+  owner with the capture, and the ancestral-capital branch is precisely what
+  triggers elimination (rule 38's trigger is narrower in the binary: capital
+  capture eliminates through the display-annexation model; a power can only
+  have its capital in a province it owns ancestrally).
 
 ## Additional cost-table leads
 
