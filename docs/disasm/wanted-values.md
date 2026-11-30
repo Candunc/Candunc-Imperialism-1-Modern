@@ -452,11 +452,12 @@ volley and will need the traced rule.
 ## 8. Landings: what the landing path decides
 
 Row 6d ships the landing site (task-force state 5, which the port predicate does not count —
-that much is the binary's), the arrival rule and the landing attack. **Two parts are
-placeholders**: drowning (army rule 34) and the interception battle (naval rule 31). Army rule
-32, embarking from any coast, waits on the same trace. The capacity reading (army rule 33) is
-recovered — see row 4 below and *Verified transport capacity* in
-`definitive-original-data.md`.
+that much is the binary's), the arrival rule and the landing attack. **One part remains a
+placeholder**: the interception battle (naval rule 31). Drowning (army rule 34) is recovered —
+see row 5 below and *Verified drowning when a beaten landing loses its capacity* in
+`definitive-original-data.md`. Army rule 32, embarking from any coast, waits on the same trace.
+The capacity reading (army rule 33) is recovered — see row 4 below and *Verified transport
+capacity* in `definitive-original-data.md`.
 
 | Target | Question | What it replaces |
 |---|---|---|
@@ -464,7 +465,7 @@ recovered — see row 4 below and *Verified transport capacity* in
 | `0x00556100`, the `+0xA1` owner bit | What the bit marks — the site's owner, a "landing ready" flag, or a per-turn used flag — and when it is set and cleared | army rule 31's readiness; naval rule 32's persistence |
 | `0x00558960`, called twice | What the two calls are: the interception battle and the landing, two interceptions, or a check then an action | naval rule 31: one battle per site a turn, every hostile in the zone |
 | ~~Where the landing capacity is computed~~ | ~~Is it the sum of the armaments in the ships' build bills, the naval table's own armaments field, or something else? Per site, per task force or per country? Spent cumulatively across landings in a turn?~~ — **RECOVERED**: it is the naval table's **Cargo field** (row `+0x14`, `0x0069811C`), read at exactly one site (`0x00550E70`), aggregated **per country** into `TCountry+0xA2/+0xA4` by the vftbl-slot `+0x164`/`+0x168` refreshers; the landing path draws hulls from the country's count pool with a random allocator (`0x004B4390`, single caller `0x00558DEC`) against the engagement record's demand dword `+0x8`, spending it and tallying `TCountry+0x198+idx*2` — with a rollback that hands the hulls back when the engagement flag's bit 1 marks a trial pass. See *Verified transport capacity* | army rule 33 — source settled; the demand unit, the flag bits and the `+0x840/+0x844` lifetime remain open, so `Capacity` is not swappable from this row alone |
-| Drowning | Which regiments drown when ships are lost — from the end, at random, by type — and whether a beaten site drowns everyone or sends them home | army rule 34 |
+| Drowning | ~~Which regiments drown when ships are lost~~ **RECOVERED**: the overwater-bound regiments (destination sentinel `+0x0C` = site, current province not adjacent to it) are drawn **uniformly at random** one at a time, each weighted by its own armaments quantity, until the survivors fit the surviving Σ armaments cost of live hulls registered state-5 at the site (transports contribute 0); the all-drown case is just capacity hitting 0 — see *Verified drowning when a beaten landing loses its capacity* in `definitive-original-data.md` | army rule 34 (roster-end order and the beaten/sunk all-drown branch are replaced) |
 | Embarkation | Must troops embark on a coast touching the site's zone, or any coast with a sea path? Is there a distance limit? | army rule 32 |
 
 **Wanted once traced:** replace `LandingPlanner`'s `Capacity`, `Land` and `Intercept`.
