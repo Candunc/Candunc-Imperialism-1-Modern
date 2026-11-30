@@ -33,7 +33,7 @@ The executable contains 14 rows × 9 fields at `0x00698108`, with 36-byte rows. 
 | 12 | Dreadnought | 20.0 | 13 | 70 | 2800 | 7 | 0 | 5 |
 | 13 | Battlecruiser | 18.0 | 13 | 55 | 2200 | 9 | 0 | 6 |
 
-Field 2 is stored as an armor complement: `armor = 100 - stored_value`. Field 3 is an internal hull scale used by the battle-report damage normalization path, so it should not be replaced with the manual's H number without preserving that conversion. Field 6 is the internal sorted combat-group key; field 8 is an internal combat-tier threshold used by fleet-strength aggregation, but its user-facing label remains a candidate.
+Field 2 is stored as an armor complement: `armor = 100 - stored_value`. Field 3 is an internal hull scale used by the battle-report damage normalization path, so it should not be replaced with the manual's H number without preserving that conversion. Field 6 is the internal sorted combat-group key. Field 8 is the verified naval combat tier: `0x0055A780` only lets ships with `field 8 >= engagement band` fight, and its maximum sets the battle's opening band (read at `0x0055AD32` as the short at `0x00698128 + type*0x24`; warships carry tiers 1–4, support ships 0). Field 2 is likewise verified in use: the per-shot damage formula multiplies by it, so armour reduces naval damage linearly (see *Verified naval battle resolution*).
 
 ## Verified naval material costs
 
@@ -769,6 +769,109 @@ Whether a queued player order automatically reissues after a partial leg, and
 the lifecycle for ports created or removed after setup, remain open. State 5
 landing and state 6 blockade are not being conflated with this state-1 sailing
 rule.
+
+### Verified naval battle resolution (`0x0055A780`)
+
+The fleet-versus-fleet battle itself is one function: `0x0055A780`, reached through
+thunk `0x00407C34` from exactly three call sites — `0x0055566F` (in `0x00555420`),
+`0x00555D90` (in `0x00555D10`) and `0x0055842C` (inside the task-force pair resolver
+`0x00557F10`, i.e. the routine `0x005578A0`'s per-pair pass reached through
+`0x00558960`). It takes two fleets, `param_1` and `param_2`, and writes its outcome
+into its own frame; nothing is returned in a register. All addresses below were
+re-verified against raw bytes (`.text`), not decompiler output alone.
+
+**Records.** A fleet keeps its ships in a singly-linked list at `+0x10` (node: ship
+object at `+0x00`, next at `+0x04`). Ship: type word `+0x04` (index into the naval
+table), hull word `+0x1C`, experience word `+0x30` (level = value/100). Fleet:
+destroyed flag byte `+0x26`, leader pointer chain `+0x14` → record `+0x20`, leader
+experience word at that record's `+0x10`, and a per-fleet threshold-class word `+4`
+selecting `0.95` (class 1) or `0.8` (class 2) below. The loop nulls the local fleet
+pointer when that side's destroyed flag is set, so a destroyed fleet counts as zero
+ships afterwards.
+
+**Rounds are bands, not volleys.** Band `B` starts at the maximum field 8
+(combat-tier short at `0x00698128 + type*0x24`) over both fleets. Each round, per
+side and per wave `w` from 1 to that maximum, strength is summed over ships with
+`tier ≥ w`: `(xp/100 + 5 + 10*firepower) / 10` (integer divide, truncating), where
+`firepower` is field 0 (`0x00698108 + type*0x24`); the sum is multiplied by the
+leader bonus `1.0 + 0.1*(leader_xp/100)`. The side ratio `A/B` is tracked per wave,
+keeping each side's best wave and its best-wave ratio.
+
+**Band walk.** The engagement band is nudged by a weighted coin
+(`prng() % (pA + pB) < pA`), where each `p` is that side's average band strength
+times 10, times `leader_xp + 10`; the winner of the coin shifts `B` by −1 or +1
+depending on whether its best wave lies below or above the opening band. `B` is
+clamped to ≥ 1, and `B > max tier` ends the battle without an annihilation
+(timeout).
+
+**Damage.** Each side fires at the enemy ships whose tier ≥ `B`. Per shot a target
+is accepted with `prng() % own_total_ships < band_ship_count` (uniform targeting
+that only lands on in-band ships); the number of shots is the `min` of the two
+band/own counts (`0x0055AE30`–`0x0055AE5C`). Per accepted hit, with `r1`, `r2` two
+independent `prng() % 100` rolls and `R` the shot-concentration ratio computed at
+`0x0055AE3A`–`0x0055AE5C` (min-of-counts divided by the defender band figure; the
+exact numerator/denominator pairing is still being confirmed):
+
+    damage = round(0.5 + 0.01 * (100 - armor_victim) * ((100 + r1 + r2) * 0.005) * R)
+    hull   -= damage                                  ; SUB word [ship+0x1C], AX at 0x0055AEFD
+
+The `(100 - armor)` factor is the naval table's field 2 short at
+`0x00698110 + type*0x24` — **armour reduces naval damage linearly**, answering the
+`wanted-values.md` §7 question; `round` is the float-to-integer helper `0x005E73D0`
+returning in `AX`. With a full concentration ratio a Frigate hit (armor 10) does 1–2
+hull points per shot, so battles are several rounds of single-digit hull loss.
+
+**Sinking.** After each damage pass, a ship failing `CMP word [ship+0x1C], DX`
+(`0x0055B061`) / `SETLE` (`0x0055B065`) — hull at or below the comparison word,
+which is 0 on the destruction path — is destroyed: the ship's deleting destructor runs through
+its vtable slot `+0x1C` (helpers `0x004080A3`, `0x00407FD6`), the node is freed and
+the list relinked (`0x00404692` → `0x005526E0`), and the fleet is refreshed through
+`0x00405803` → `0x00553E30`. An emptied ship list sets fleet flag `+0x26 = 1`
+(`0x0055B0A5`). No read or write of a transport's cargo appears in the sinking
+block (relevant to troop drowning — see `wanted-values.md` §8: the cargo's fate
+is elsewhere, or nowhere).
+
+**Outcome byte** (computed at `0x0055B0FF`–`0x0055B17C`, stored as a signed byte):
+
+- `+1` — `param_1` wins: the normal result when `param_2`'s fleet is destroyed with
+  `param_1` intact.
+- `0` — `param_2` wins: the result when `param_1` is destroyed first, and one of the
+  two timeout outcomes below.
+- `-1` — both fleets' destroyed flags are set on the same round check; this is also
+  one timeout outcome. Its XP path branches at `0x0055B270` and was not read in
+  this pass.
+- Timeout (band exhausted, neither fleet destroyed) decides on the pair of
+  suppression flags `bVar2 = (A_best_ratio < A_threshold)` and
+  `bVar3 = (B_best_ratio < B_threshold)`, thresholds from the fleet class word
+  (`0.95`/`0.8`): truth table `(bVar2, bVar3)` → `(1,0): +1`, `(1,1): -1`,
+  `(0,1): 0`, `(0,0): -1`. Because the ratios are reciprocals the
+  both-suppressed pair is near-degenerate; the flag-to-operand assignment was
+  read from the raw `TEST AL/JZ` chain at `0x0055B146`–`0x0055B159` and needs a
+  soak test before it is quoted as a rule.
+
+**Prizes.** For outcomes `0` and `+1` (verified block `0x0055B186`–`0x0055B266`),
+with `L` = the loser's ships lost and `S` = the loser's surviving ships:
+`xp_base = 5*L + S`; the winner's leader record `+0x10` gains `xp_base`, clamped to
+499 (`0x1F3`, the same ceiling as the land-battle leader-experience clamp; the
+leader write is `ADD word [leader+0x10], CX` guarded by `CMP …, 0x1F4` at
+`0x0055B237`–`0x0055B243`); each surviving winner ship gains
+`(3*xp_base)/winner_survivors` — the share is computed at `0x0055B21A`–`0x0055B223`
+and applied over the ship walk through `0x00550370`. `0x0055B0A5` is the only `+0x26` write seen in the verified range; the `-1`-outcome block at `0x0055B270` was not read and may hold
+another.
+
+**Epilogue.** Two battle-report record fills via `0x0054F340` (side 0 = `param_1`,
+side 1 = `param_2`, snapshotting each fleet's ship list) and the record commit
+`0x004A6E80` — the naval battle produces the same kind of battle-report entry as
+the land battle.
+
+The two other callers (`0x00555420`, `0x00555D10`) show the same resolver is reused
+outside the turn-pair scan; attributing those two contexts is open. Inside
+`0x00557F10`, the pre-battle participation pass writes a per-ship node byte at
+`node+0x0C` to 0 when `hull < hull_scale` (naval field 3 — in practice vacuously
+true, hull points tick by 1–2 per hit while field 3 is 600–2800) **or** when
+`pct ≤ prng() % 100`, else 1; combined with the accumulator that divides
+`(x*100 + hull)` by field 2, this is the engage/disengage roll — its exact effect
+on whether `0x0055A780` is called at all is the next thing to pin.
 
 ## Additional cost-table leads
 

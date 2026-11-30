@@ -30,9 +30,14 @@ after first fighting the carrier's anchored escorts. An intercepted cargo is **t
 to the seller, **captured** by the interceptor, or **sunk** with one of the carrier's
 merchant hulls. **The money already paid stands.**
 
-**The resolver's combination, both chances and the outcome split are placeholders** until
-the executable's `0x005578A0` is traced on the PC (`wanted-values.md` §7). The loop's shape
-is 6b's recovered one; what is invented is labelled below as chosen rules 11–28.
+**The battle resolver's combination is recovered** — tier-band rounds, per-ship strength
+`(xp/100 + 5 + 10*firepower)/10` with a leader bonus, armour as a linear damage reducer,
+hull-word subtraction with destruction at `hull <= 0` — in *Verified naval battle
+resolution* (`definitive-original-data.md`, `wanted-values.md` §7). The current loop's
+shape is 6b's; rule 13 below now has a real original to be replaced with. **The
+interception chances and the outcome split remain placeholders**: that path of
+`0x005578A0` is still untraced. What else is invented is labelled below as chosen rules
+11–28.
 
 **Row 6d adds the landing site**, the executable's task-force state 5. A fourth mission,
 `Landing(province)`, holds a site on a province the task force's zone touches; from the next
@@ -84,7 +89,7 @@ placeholder until the landing path is traced (`wanted-values.md` §8).
 | Firepower, range, armour and hull scale per class | **executable**, the verified naval table |
 | 11. A blockade names a country and acts on its capital | **chosen rule** |
 | 12. A blockade persists like a patrol until moved or re-ordered, and does not cut ports | **chosen rule** for persistence; **executable** for the ports (state 6) |
-| 13. The resolver's combination: health = hull scale, `shot = weight × multiplier × firepower × scale`, `damage = max(1, shot × (100 − armour) / 100)` | **chosen rule — a placeholder** until `0x005578A0` |
+| 13. The resolver's combination: health = hull scale, `shot = weight × multiplier × firepower × scale`, `damage = max(1, shot × (100 − armour) / 100)` | **chosen rule — a placeholder**; the original is recovered (*Verified naval battle resolution*) and replaces this wholesale: bands, no target draw, per-shot `round(0.5 + 0.01·(100−armour)·roll·ratio)` on a hull word |
 | 14. In the opening round only ships whose range matches or beats the enemy's longest fire | **chosen rule**, from "superior range is the most important statistic" (line 2113) |
 | 15. Twenty rounds without a decision is a defender win | **chosen rule** |
 | 16. The attacker is the patrolling side, or the lower id when both patrol | **chosen rule** |
@@ -363,8 +368,10 @@ sunk; a merchant has stats and firepower 0, so it is a target that never fires. 
   the enemy's live ships; **`damage = max(1, shot × (100 − armour) / 100)`**, and a ship at 0
   is sunk.
 
-**Every combination in that last bullet is a placeholder (chosen rule 13)** until
-`0x005578A0` is traced. `ShipCombatStats` holds firepower in whole units (a Frigate is 3), so
+**Every combination in that last bullet is a placeholder (chosen rule 13).** The original,
+now recovered (*Verified naval battle resolution*), shares none of this shape: there is no
+target draw, no half-health weight and no round scale — ships fight in tier bands and pay
+linear armour-scaled damage off a small hull word. `ShipCombatStats` holds firepower in whole units (a Frigate is 3), so
 there is no `/ 100`: a Frigate's shot at multiplier 1, full health, round 0 is
 2 × 1 × 3 × 70 = 420 against a 900-point hull.
 
