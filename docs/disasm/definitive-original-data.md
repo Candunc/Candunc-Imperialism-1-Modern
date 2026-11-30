@@ -901,7 +901,10 @@ is neither `-1` nor the control word, apply, in order:
    alive player through `0x00581280`, or `country[control].display` lies in
    `100..199`).
 3. **Capital loss**: if `country[owner].capitalProvince()` — getter vftbl
-   `+0x40`, `0x004D7E10`: `[+0x88]` capital site record, `+0x14` province index
+   `+0x40`, body `0x004D87B0` (thunk `0x004055D8`): returns
+   `short[siteTable + 0x14 + short[country + 0x88] * 0x24]` with
+   `siteTable = *0x006A43D4 + 0xC` — `+0x88` is the capital **site index**,
+   `+0x14` the province index inside that site record
    — equals this province, call country vftbl `+0x4C` (`0x004E21B0`): the
    capital-loss event path (report record via `0x004D7B20`, and when the new
    owner's `+0x8D1` is below 3 a `+0xB8(9, ...)` notification into the new
@@ -937,17 +940,31 @@ country `+0x0E` is its **display/ownership attribution code**:
 * `display == 200 + X` — the country is a **dependency/colony** of X
   (`0x005814A0` returns `X - 200` for a code ≥ 200).
 
-`0x00514290` therefore returns `display - 200` when `display > 199`,
-`display - 100` when `display ≥ 100`, else the owner's `+0x0C`. This is the
-binary's answer to "owner byte vs. who owns it": the owner byte never changes
-on annexation — only the *display code* of the recorded country changes.
+The raw code gates on `display ≥ 200` **first** (`0x005142B8`
+`cmp word [country + 0xE], 0xC8` / `setge`): **only the dependency case is
+reachable** — `0x00514290` returns `display - 200` when `display ≥ 200` and
+the **raw owner byte** otherwise; the `−100` return at `0x005142D9` and the
+`+0x0C` return at `0x005142E1` sit behind that gate and are dead branches.
+The full three-way fold (`≥ 200 → −200`, `100..199 → −100`, else `+0x0C`)
+does exist but only **inlined at other call sites** — e.g. the slot scan
+inside `0x004DE860` itself. So annexed countries (`display = 100..199`) fold
+into their conqueror for those callers but **not** for `0x00514290` and the
+army-manager control field it seeds: the military control map keeps a dead
+country's raw code. Either way the owner byte never changes on annexation —
+only the *display code* of the recorded country changes.
 
 ### Elimination: `0x004DE860(loser, conqueror)` (country vftbl `0x0065BA80` slot `+0x50`)
 
-Reached from the synchroniser's ancestral-capital branch **and** directly from
-a unit-registry sweep at `0x00557594` (a country object with empty subentries
-eliminates itself — the no-provinces-left case). Its full effect list, in
-execution order, all static-verified:
+Dispatched through five country-vftbl variants carrying this slot
+(`0x00653988`, `0x0065B0C8`, `0x0065B420`, `0x0065B778`, `0x0065BAD0`, each
+`+ 0x50`); reached from the synchroniser's ancestral-capital branch through
+that slot. The **only static code call** of the entry's thunk `0x004097FA` is
+at `0x004EA159` inside `0x004EA150` (not attributed). Self-elimination via
+the vtable slot is plausible but **not proven statically** — the
+previously-cited site `0x00557594` lies inside a different sweep
+(`0x00557560`: per-country fleet scan dispatching vftbl `+0x38`, comparing
+hull word `+0x1C` with naval-table field 3), not an elimination dispatch.
+Its full effect list, in execution order, all static-verified:
 
 1. `0x0055C9F0(0x1D, loser, 7, 0)` — scenario/event hook 29 (event dispatch
    core `0x0055C1C0`; event 29's UI meaning not traced, `[unverified]`).
@@ -955,9 +972,12 @@ execution order, all static-verified:
    matrix in the diplomacy manager (computed values for in-play countries:
    `0x5A/4`, `0x6E` or `0x96`, or a copy of another row).
 3. **`loser.display(+0x0E) := conqueror + 100`** — the eliminated power's
-   provinces are **annexed into the conqueror in display**: every province
-   whose owner byte is the loser now resolves to the conqueror through
-   `0x00514290`. The conqueror keeps it this way: no `+0x64` reset pair exists
+   provinces are **annexed into the conqueror in display** for every caller
+   that inlines the three-way fold — but *not* through `0x00514290`, whose
+   reachable path gates on `display ≥ 200` and keeps returning the loser's
+   raw code (see the effective-owner section: the army-manager control map
+   does **not** fold annexed countries). The conqueror keeps it this way: no
+   `+0x64` reset pair exists
    (`0x004E0230` sets `display := self+0x0C + 200` **only** for the
    declare-colony action). There is no per-province owner-byte rewrite and no
    anarchy anywhere in the elimination path.
@@ -969,12 +989,22 @@ execution order, all static-verified:
    **All treaties die both ways.**
 6. **Treasury: `loser+0x10 := 0`.** The treasury word the subsidy pay-gate
    reads is zeroed outright. Subobjects `+0x94/+0x98/+0x9C` are deleted.
-7. Words `+0xA2, +0xA4, +0xA6, +0xA8, +0xAC (subsidy total), +0xB2` zeroed.
-8. **Subsidies: all 23 words `+0xE0 + 2*country := 0xFFFF` ("none", the raw
-   14-bit value, per the subsidy notes)**; war/attitude flags `+0x8A0 + i := 0`;
-   attitude words `+0xDA` array `:= 100`.
-9. **Trade: the goods-policy matrix is cleared** — 16×23 pair rows zeroed both
-   directions (all export/import/boycott policies die both ways).
+7. Words `+0xA2, +0xA4, +0xA6, +0xA8` zeroed (`0x004DE926`–`0x004DE93B`),
+   then the `+0xAC` dword (subsidy total) and the `+0xB0` word
+   (`0x004DE942`–`0x004DE948`). The 23-word array at `+0xB2` is **not**
+   zeroed — step 8 fills it with `0xFFFF`.
+8. **Subsidies** — 23-iteration loop at `0x004DE957`–`0x004DE97A`; per `i`:
+   the subsidy word `+0xE0 + 2*i := 0xFFFF` ("none", the raw 14-bit value,
+   per the subsidy notes); the 23-word array `+0xB2 + 2*i := 0xFFFF`; the
+   per-country flag byte `+0x8A0 + i := 0`; and the 23-word array at
+   **+0x14 … +0x40** `:= 100` (the neutral-seed per-country attitude
+   vector). What the second `0xFFFF` array (`+0xB2`) means is not traced,
+   `[unverified]`.
+9. **Trade: the goods-policy matrix is cleared** (`0x004DE98D`–`0x004DE9C7`) —
+   per country slot `i`: seven 23-word matrices at
+   `+0x10E/+0x13C/+0x16A/+0x198/+0x1C6/+0x222/+0x250 + 2*i` zeroed, plus the
+   16-dword row at `+0x280 + 4*i` (row stride `0x5C`, 23 rows) — all
+   export/import/boycott pair policies die in both directions.
 10. `+0x840/+0x844` zeroed; subobjects `+0x848/+0x84C` deleted.
 11. Vftbl `+0x170` (`0x004DD310`): delete-and-null **17 sub-managers** at
     `+0x850 … +0x890`.
@@ -985,9 +1015,11 @@ execution order, all static-verified:
     `+0x94(loser, 0x131)` notification to j when j's `+0xA0 == 0`, loser
     attitude `+0x48(j, 100)`, and **`loser.+0x1D4(j, 0xFFFF)` — the subsidy
     setter clearing every subsidy the loser paid**.
-14. The same reset pass over the 17 recorded country slots at `0x006A429C`
-    (treaty-closed records `0x6E`/`4` for slots resolving to the loser,
-    `0x31`/`6` otherwise; attitude 100 and subsidy `0xFFFF` each).
+14. The same reset pass over the **16** recorded country slots at
+    `0x006A429C + 4*i` (`i < 16`, exit at `+0x40`), counting slot index
+    `7 + i` as the country code (treaty-closed records `0x6E`/`4` for slots
+    whose three-way-folded display resolves to the loser, `0x31`/`6`
+    otherwise; attitude 100 and subsidy `0xFFFF` each).
 15. **`0x00557210(loser)` — every unit-registry record whose owner is the
     loser is destructed** across the two global registries `0x006A3EBC` /
     `0x006A3EDC` (destructor vftbl `+0x1C`) plus the third per-object list.
@@ -995,11 +1027,13 @@ execution order, all static-verified:
     to the conqueror and do not stay in limbo.** Land rosters and civilians are
     **not** touched by the elimination handler itself (see caveat below).
 16. **`0x00518470(loser)` — every site record whose type byte lies in
-    `7 … 0x16` and whose owner (`site + 0x18`) is the loser is set to `-1`:
-    cities, colonies and landing sites become ownerless**, each with an
-    `0x004E7F40` update. This is the only place the elimination path writes an
-    ownerless record — sites, not provinces.
-17. When the game flag `*0x006A4498 + 0x44` (multiplayer) is set,
+    `7 … 0x16` (strict `6 < type < 0x17`) and whose owner (`site + 0x18`) is
+    the loser is set to `-1`**: cities, colonies and landing sites become
+    ownerless. The function is scan-and-write only — no per-record
+    notification call exists inside it. This is the only place the elimination
+    path writes an ownerless record — sites, not provinces.
+17. When the flag at `[obj + 0x44]` is set — `obj` the pointer stored at
+    global `0x006A20F8` (multiplayer game object) —
     `0x0054A340("name", loser, -3)` — the player-list removal notification.
 
 **Caveat (the one unresolved link).** The province *owner byte*, civilians and
@@ -1014,23 +1048,36 @@ manual-sourced civilian kill remains manual-only.
 
 The tactical-completion path applies, after writing the control field:
 
-* **Loser**: `0x004A35E0` — build a pool of **at most 12** adjacent provinces
-  whose control word still equals the loser's code (`0x004A42D0` adjacency scan),
-  then for each surviving regiment: if the type-table byte
-  `LAB_00695527_1[type]` is nonzero it is **removed** (surrender); otherwise it
-  moves to a **uniform random pick** `prng() % count` from the pool. With an
-  empty pool, every unit with `+0x1A != 0` is destroyed instead. So the retreat
-  destination is **random among own neighbours**, not lowest-id, and
-  surrender-vs-retreat is a **per-type table flag** (`+0x1A == 0` types —
-  the native/irregular class — are removed outright with no pool at all).
-* **Winner**: `0x004A37B0` — every winner regiment with `+0x1A == 0` moves its
-  `+0x04` location to the captured province and resets its `+0x08/+0x0C` order
-  pair to `0/-1`.
-* The undefended-capture path `0x004A3200` additionally refuses the attack when
-  the defender resolves to a dependency of the attacker (`country[def].display
-  >= 200` and the effective owner equals the attacker's own code, or
-  `display - 200 == attacker`), sets `mgr+0x39A = 1`, and writes the control
-  word directly at `0x004A3385`.
+* **Loser**: `0x004A35E0` — the adjacency pool is built inline
+  (`0x004A361C`–`0x004A3648`): the site record's neighbour list is the run of
+  shorts at `site + 0xA` **terminated by `-1`**, each neighbour pooled while
+  `mgr.control[neighbour]` still equals the loser's code. The 12-entry buffer
+  has **no bounds check** — correctness rests on the map never exceeding 12
+  same-owner neighbours. Then per defeated unit, type word at `unit + 0x04`:
+  * if `short[0x00695528 + 2*type] == 0` the unit is **removed** via its vftbl
+    `+0x30` (surrender class); otherwise it gets `SetOrder(1, dest)` where
+    `dest` is a **uniform random pick** `prng() % pool-count` (`0x004A3656`);
+  * with an **empty** pool, every unit whose word `+0x34` is nonzero is
+    removed via vftbl `+0x30`; the rest stay put.
+  A final loop commits every survivor: set location (vftbl `+0x28`) to the
+  order-destination word `+0x0C`, then `SetOrder(0, -1)` clearing the
+  `+0x08/+0x0C` pair. So the retreat destination is **random among own
+  neighbours**, not lowest-id, and surrender-vs-retreat is a **per-type table
+  flag** — a zero table entry surrenders (is removed), a nonzero one retreats.
+* **Winner**: `0x004A37B0` — an unconditional pass over the winner's unit
+  list: every unit gets `SetOrder(0, -1)`, and if its province word `+0x06`
+  differs from the captured province (holder `+0x10`) its location is set
+  there via vftbl `+0x28`. There is **no** unit-level filter inside the
+  function and none in the caller `0x004A5CA0` — the earlier
+  "`+0x1A == 0` regiments move in" note was wrong.
+* The undefended-capture path `0x004A3200` refuses the attack through the
+  diplomacy manager's `+0x48` predicate (called at `0x004A340B` with the
+  defender's display code and the attacker's control word; nonzero return
+  refuses — the same dependency refusal as the defended path), then queues
+  the capture (8-byte nodes at `0x004A33A3`–`0x004A33ED`, 5-arg call through
+  `0x00402388`) and calls army-manager vftbl `+0x40` at `0x004A342A`. The
+  previously-cited write address `0x004A3385` is mid-instruction and wrong —
+  that region allocates queue nodes, it is not a control-word write.
 
 ### Corrections this forces on the chosen rules
 
@@ -1042,8 +1089,9 @@ The tactical-completion path applies, after writing the control field:
   theirs, in anarchy" (rule 43) has no counterpart: anarchy is only
   `owner == -1`, which no capture path ever writes.
 * Rule 26 (retreat to lowest-id neighbour, else surrender): destination is a
-  **random** own neighbour (pool capped at 12); surrender-vs-retreat is decided
-  by the type table, and units with no own neighbour are **destroyed**, not
+  **random** own neighbour (`-1`-terminated neighbour run, 12-slot pool
+  buffer); surrender-vs-retreat is decided by the type table (zero entry =
+  removed), and units with no own neighbour are **destroyed**, not
   surrendered.
 * The capital is not "cleared": the capital site record's province changes
   owner with the capture, and the ancestral-capital branch is precisely what
