@@ -294,6 +294,15 @@ are the binary's; the timing is chosen (rule 29). A defender gave no order, so i
 same turn it fought. One `RegimentsHealedEvent` is emitted per country, and only when
 something healed.
 
+The sentinel is now fully recovered (`docs/disasm/definitive-original-data.md`,
+*Verified order destination sentinel `+0x0C`*): it holds the destination province of the
+regiment's pending move order and is stamped by the order appliers **at issuance**
+(`0x004C2EAB`, `0x004C1E39`), while `MoveToProvince`, the conflict executor and the unit
+constructor clear it back to `-1`. The binary therefore keys healing on a stamped
+destination rather than on an accepted order, and its manager dispatcher `0x004A1E40` runs
+recovery *before* order execution — we keep rule 29's placement after the battles and the
+"accepted" wording; both differences are chosen and flagged for the resolver rewrite.
+
 ### Battle chosen rules
 
 The numbering continues from 6a.
@@ -317,7 +326,7 @@ The numbering continues from 6a.
 | 26 | Survivors retreat to the lowest-id own neighbour, else surrender | chosen, from the manual's flee-or-surrender (3913–3915) |
 | 27 | ~~A captured capital is cleared with no elimination or anarchy~~ **Retracted by 6e**: the capital is still cleared, and its owner is now eliminated at once (rule 38) | was a chosen gap |
 | 28 | A captured province keeps its fort level | chosen |
-| 29 | Healing comes after every battle | chosen timing; the amount and cap are the **binary's** |
+| 29 | Healing comes after every battle | chosen timing and intra-pass order; the amount, the cap and the sentinel's meaning (pending order destination, stamped at issuance, cleared by every move path) are the **binary's** |
 | 30 | Each battle's generator is SplitMix64 seeded `turnSeed ^ Mix(ordinal + 1)`, with ordinal the 0-based battle index in the turn | chosen |
 
 The same seed and the same orders give the same battles
