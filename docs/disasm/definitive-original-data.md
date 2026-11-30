@@ -187,6 +187,40 @@ this sentinel branch. The sentinel's full lifecycle is now recovered in
 *Verified order destination sentinel `+0x0C`* below: `+0x0c` is the destination
 province of the regiment's pending move order, and `-1` is "no order issued".
 
+**§9(c): anarchy does not suppress healing.** The healing branch is entered
+on exactly one test — the unit's *own* sentinel word, `CMP word [EDI+0xC],-1;
+JZ 0x004A2160` at `0x004A1FEB` — and the branch body `0x004A2160-0x004A219B`
+reads only unit fields: health `word [+0x34]` `+100` if `<= 400` (`CMP AX,0x190`),
+else clamped to `0x1F4` = 500; then an order normalisation `SetOrder(2, -1)`
+for healed units of the seven great powers whose country object's `+0xA0`
+flag byte is clear — the gate (`0x004A2179-0x004A219B`) reads `CX`, loaded at
+`0x004A1FE7` as the unit's **owner country** word `+0x18` (same instruction
+pair that loads the sentinel), `< 7`, then
+`[[0x006A4370] + owner * 4] + 0xA0 == 0`, where `0x006A4370` is the
+runtime-initialised per-country object pointer array (zero at image load,
+indexed by country exactly as at `0x004D4439`/`0x005C26A0`, and the same
+`+0xA0` byte read by the elimination notification). The destination `-1`
+leaves the unit healing-eligible. Nowhere in the pass is a
+province owner or anarchy state read. The province index serves only to select
+the list head (`[game +0x10 → world] + 0x98 + idx * 0xA8`) and to key the grouped
+order record built for *ordered* units (record word `+0x10`). The effective-owner
+getter `0x00514290` is called once per province only *after* all 384 provinces
+have completed (`0x004A229D-0x004A22B6`), refreshing the manager `+0x1C` mirror
+the conflict executor later reads — it gates nothing in this pass. A regiment
+standing physically in an ownerless (anarchic) province therefore heals under
+the same single condition as anywhere else: no destination stamped at `+0x0C`.
+Retreating defenders satisfy it trivially, since `MoveToProvince` clears the
+sentinel.
+
+**This is the only heal site.** A whole-image scan for the heal fingerprint
+`mov word [reg+0x34], 0x1F4` finds three stores — `0x004A216A` (the clamp
+above) and `0x005C2D34`/`0x005C2E5D` inside the derived regiment constructors
+`0x005C2CB0` and `0x005C2DF0`, which are spawn-time initial health 500, not
+recovery — and there is no `add word [reg+0x34], imm` form anywhere in the
+image. The pass's identity as the healing slot is confirmed on the army-manager
+vftbl `0x0064C928`: slot `+0x2C` (`.rdata 0x0064C954`) holds thunk
+`0x00405006` = `JMP 0x004A1F80`.
+
 ## Verified order destination sentinel `+0x0C`
 
 The regiment word at `+0x0C` is the destination province index of the pending
@@ -244,9 +278,13 @@ form. Both fields are written together through two unit-vtable slots:
 - the army-manager pass at `0x004A5080` (thunk `0x00404BFB`) executes a stored
   move and clears: `MoveToProvince(unit+0x0C); SetOrder(0, -1)` at
   `0x004A5513`/`0x004A551C`;
-- the healing pass normalises immobile types: a regiment whose sentinel *is*
-  set, with type < 7 and clear per-type byte `unitTypes[type] + 0xA0`, gets
-  `SetOrder(2, -1)` inside `0x004A1F80` — kind 2 with no destination.
+- the healing pass also normalises the order of the units it heals: a regiment
+  whose sentinel *is clear* (it just healed), with owner country word `+0x18`
+  `< 7` and clear `+0xA0` byte on its country object (pointer array
+  `0x006A4370`), gets `SetOrder(2, -1)` inside the heal branch at
+  `0x004A2179-0x004A219B` — kind 2 with no destination. It runs on the
+  healing path only, after the health update and before the list advance
+  `MOV EDI,[EDI+0x14]` at `0x004A219E`.
 
 **Dispatch and intra-pass order.** The healing pass and the executor are slots
 `+0x2C` and `+0x30` of one army-manager vftbl at `.rdata 0x0064C928` — the
@@ -1101,9 +1139,9 @@ The tactical-completion path applies, after writing the control field:
 
 ## Additional cost-table leads
 
-The `UCity.cpp` constructor creates these records as generic cost objects. Methods at `0x004B7080`, `0x004B7210`, and `0x004B7320` calculate availability, deduct commodities/cash, and produce order costs. Their owning action/list labels remain unresolved:
-- `0x00695C50`: 9 records; each is 2 paper + expert worker, with cash values $1,500, $500, $1,000, $1,000, $2,000, $1,000, $1,000, $2,000, and $5,000.
-- `0x00695CDE`: 7 records with stored IDs 1-7; all fields duplicate authoritative army records 1-7.
+The `UCity.cpp` constructor creates these records as generic cost objects. Methods at `0x004B7080`, `0x004B7210`, and `0x004B7320` calculate availability, deduct commodities/cash, and produce order costs.
+- `0x00695C50`: **RESOLVED — the University price table.** The constructor's loop `0x004B2A27…0x004B2A5F` walks these 9 records while `record[+0x02] != -1` and builds them at `TCity+0x16C+4*index` (**0-based** civilian ids 0…8, matching the scenario `civi` numbering; the armory block below is 1-based by contrast). The taskbar updater `0x004BCAF0` (`UCityDialogs.cpp`) prints their pending sum beside the literal `"University: "`; completion `0x004B73B0` (per-turn pass `0x004B3B40`, a nine-record loop over `+0x16C`) raises `TCity+0x4A + 2*key` and creates the civilian, with a type-specific branch at `key == 4` (Engineer). Each record is 2 paper (commodity 10 × 2) + 1 expert (worker tier 4), with per-type cash values $1,500, $500, $1,000, $1,000, $2,000, $1,000, $1,000, $2,000, and $5,000. See *The price is recovered* in `docs/formulas/university.md`.
+- `0x00695CDE`: 7 records with stored IDs 1-7; all fields duplicate authoritative army records 1-7. This is the **Armory** array `TCity+0x148…` (label `"Armory: "` in the same taskbar function).
 
 ## Still candidate
 

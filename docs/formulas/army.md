@@ -314,6 +314,14 @@ destination rather than on an accepted order, and its manager dispatcher `0x004A
 recovery *before* order execution — we keep rule 29's placement after the battles and the
 "accepted" wording; both differences are chosen and flagged for the resolver rewrite.
 
+§9(c) is recovered too: the healing pass `0x004A1F80` reads **no province ownership
+state at all**. Its heal branch is the sentinel test alone (`word [unit+0x0C] == -1`
+at `0x004A1FEB`; `+100` to `<= 400`, else clamp 500 at `0x004A2160`), and a whole-image
+scan finds no other heal site. Regiments standing in an anarchic province therefore
+heal exactly like any others — rule 47's "they still heal" is the binary's, not a
+choice — and `LandBattlePlanner.Heal` needs no anarchy guard. See *Verified regiment
+health and recovery* in `docs/disasm/definitive-original-data.md`.
+
 ### Battle chosen rules
 
 The numbering continues from 6a.
@@ -450,7 +458,7 @@ diplomaticTiesClosed, tradePoliciesCleared)`. `WorldState.IsEliminated`,
 | 44 | From the next turn its orders are set aside before anything is planned, with one `EliminatedCountryOrdersIgnoredEvent` (phase `Diplomacy`) only when they were not empty | chosen |
 | 45 | Eliminated mid-`Conflict`, its later attacks that turn are refused `CountryEliminated`, and `Extraction`, `Transport`, `Feeding`, `Development` and `Investment` skip it. Anarchic provinces "produce no resources" | the production rule is the **manual's**; the skips are chosen |
 | 46 | A regiment, civilian or ship due to it in that turn's `Delivery` is lost, as for a capital already gone (`ShipDeliveryLostEvent` for hulls) | chosen |
-| 47 | An attack on an anarchic province needs no war, and its local forces defend with 6b's resolver and retreat to a neighbour still their owner's. They still heal | no war and defending are the **manual's** (700–702); healing is chosen. `wanted-values.md` §9(c) |
+| 47 | An attack on an anarchic province needs no war, and its local forces defend with 6b's resolver and retreat to a neighbour still their owner's. They still heal | no war and defending are the **manual's** (700–702); healing is the **binary's** — the heal pass has no owner-state guard, anarchy never suppresses it. `wanted-values.md` §9(c) recovered |
 | 48 | A war, overture, peace offer or trade policy naming an eliminated country is refused `CountryEliminated`, charged nothing | chosen; there is nobody to treat with, and no war is needed |
 
 Rule 45's `Extraction` skip cannot be observed: an eliminated country has lost its

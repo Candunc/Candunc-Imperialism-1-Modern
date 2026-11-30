@@ -337,7 +337,7 @@ there is no `FortBuiltEvent`.
 | F2 | The ceiling of three counts this country's fort jobs already under way in the province, accepted this turn or earlier; an order that would pass it is refused `FortAtMaximum` | chosen |
 | F3 | One job raises the province one level, capped at `WorldState.MaxFortLevel` (3) | the three levels are the **manual's**; one a job is chosen |
 | F4 | No terrain restriction and no technology gate | chosen — the manual names neither; its terrain sentence is about depots and ports |
-| F5 | A fort level costs **$2,000**, charged at the order and never refunded | **a guess with no evidence at all**: the port's figure reused rather than a new invented number. `wanted-values.md` §9(a) |
+| F5 | A fort level costs **$2,000**, charged at the order and never refunded | **a guess, and still unevidenced**: the port's figure reused rather than a new invented number. Searched the binary for it (§9(a): the `0x00695C50` block is the University's, the ship-material tables bill commodities only, the dialog is a shell) — no cash term found either way. `wanted-values.md` §9(a) |
 | F6 | On finishing, a province no longer the country's is refused `TargetNotYourTerritory` and a full one `FortAtMaximum`; the cash stays spent | chosen, the Engineer's existing finishing rule |
 | F7 | A world whose `construction` names no `fortCashCost` builds no forts: `FortsNotPricedInThisWorld`, refused before anything is charged | format — a migrated v32 package builds none, as a v16 one built no depots |
 

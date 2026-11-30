@@ -16,9 +16,11 @@ placed in `Delivery`. The client smoke still counts fourteen phases.
 
 ## Confidence
 
-`inferred`. The manual states what a civilian is made of, which types are for sale and
+`inferred` for the mechanics, **`recovered` for the price**. The manual states what a
+civilian is made of, which types are for sale and
 when, when the expert leaves, when the civilian appears and what disbanding returns. **It
-never prices the paper or the cash.** Seven rules below are chosen, and are labelled where
+never prices the paper or the cash** — the executable does, and its table is now traced.
+Six rules below are chosen, and are labelled where
 they appear and in the table.
 
 | Claim | Support |
@@ -35,7 +37,7 @@ they appear and in the table.
 | Disbanding returns the expert to industry | **manual**, lines 1189–1193 |
 | Disbanding refunds no cash and no paper | **manual**, lines 1193–1195 — the manual's, not chosen |
 | Disbanding cannot be taken back | **manual**, line 1196 — every order in a bundle is final once resolved |
-| **2 paper and $1,000 per civilian** | **`guess`** (chosen rule 1) |
+| **2 paper + 1 expert + per-type cash (table under "The price is recovered")** | **`recovered`** — the `0x00695C50` block; its selector is traced (was chosen rule 1, a guess) |
 | Paid in `Production`, after the Trade School and before recipes and the market | **chosen rule 2** |
 | All or nothing per order; a refused order does not stop later ones; a type may repeat | **chosen rule 3** |
 | Only healthy experts may be sent | **chosen rule 4** |
@@ -43,21 +45,67 @@ they appear and in the table.
 | A disbanded civilian's expert works from the next turn | **chosen rule 6** |
 | Technology is read as the turn opens | **chosen rule 7** |
 
-## The price is a guess (chosen rule 1)
+## The price is recovered
 
-The importer prices every type the same: **1 expert + 2 paper + $1,000**. The expert is
-the manual's. **The paper and the cash are guesses** and must not be cited.
+Chosen rule 1 (1 expert + 2 paper + $1,000 for every type) **was wrong on the cash**.
+The executable's nine-record block at `0x00695C50` **is** the University price table:
+the selector is traced, end to end, and the cash is **per civilian type**.
 
-The executable holds a candidate: a nine-record cost block at `0x00695C50`, each record
-2 paper and an expert, with cash 1,500 / 500 / 1,000 / 1,000 / 2,000 / 1,000 / 1,000 /
-2,000 / 5,000 (`docs/disasm/definitive-original-data.md`). Nine is the number of civilian
-types, and paper plus an expert is exactly the manual's University bill. But **nobody has
-traced its selector**, the same block has also been read as a depot/port candidate, and
-its first figure is not ours. The project's rule is not to promote a candidate without
-tracing its reader (`CLAUDE.md`), so these figures are **not** used. A row in
-`docs/disasm/wanted-values.md` §5 asks for the selector to be traced. If it is the
-University table, replacing the guess is an importer edit: the cash moves per type and
-nothing else changes.
+**The selector.** The `TCity` constructor `0x004B2570` (`UCity.cpp`) holds a load-time
+loop at `0x004B2A27…0x004B2A5F` that walks the stride-14 records at `0x00695C50` while
+`record[+0x02] != -1`, creating one cost object per record
+(`FUN_00606F73(0x4C)` + vftbl `0x0064F8A0`, fields copied by `0x004B6FE0`) into the
+per-city array `TCity+0x16C + 4*index`, for `index = 0, 1, …` in memory order. The
+record's own type word at `record+0x00` is stored at `+0x48` of its object and is the
+**key** the completion method reads back. The attribution is the taskbar counter
+`0x004BCAF0` (`UCityDialogs.cpp`): it sums the pending counts `+0x04` of the records at
+`TCity+0x16C…+0x17C` and prints the total beside the literal `"University: "`
+(`0x00696310`), while the sibling array at `TCity+0x148…` — built in the same
+constructor from the first seven records of the army block at `0x00695CD0` — is printed
+beside `"Armory: "`.
+
+**The consumers.** Availability `0x004B7080` (vftbl `+0x30`) tests the worker pool for
+`record+0x0C` tier slots (4 = expert, for all nine), then the city warehouse for
+commodity `record+0x02` (10 = paper) × `record+0x04` (2) and commodity `record+0x06`
+(-1 = none for all nine), then the treasury for `record+0x0A` cash; `0x004B7320`
+(`+0x40`) builds the two-line bill; the deduct `0x004B7210` (`+0x2C`) charges
+paper + cash on order and one tier-4 slot from the labour pool; the completion method
+`0x004B73B0` (`+0x34`), driven from the per-turn pass `0x004B3B40` (a loop over exactly
+nine records at `TCity+0x16C`), raises `TCity+0x4A + 2*key` by the bought count and
+creates the civilian — with a type-specific branch at `key == 4`, the Engineer in the
+`civi` numbering.
+
+**The table, in memory order.** The index is **0-based**: the stored ids run `0…8` and
+match the scenario `civi` record numbering (the adjacent armory block at `0x00695CD0`
+by contrast stores 1-based ids 1…7). Every record costs **2 paper + 1 expert**; only the
+cash differs.
+
+| Index | Civilian | Cash |
+|---|---|---|
+| 0 | Miner | $1,500 |
+| 1 | Prospector | $500 |
+| 2 | Farmer | $1,000 |
+| 3 | Forester | $1,000 |
+| 4 | Engineer | $2,000 |
+| 5 | Rancher | $1,000 |
+| 6 | Fisherman | $1,000 |
+| 7 | Developer | $2,000 |
+| 8 | Driller | $5,000 |
+
+**How firm are the names.** Indices 0–5 are the `civi` numbering established
+independently from shipped scenarios (miner 0 … rancher 5; see
+`LegacyWorldConverter.CivilianTypes`), and the completion method's `key == 4`
+type-specific branch — the Engineer's — corroborates position 4 in the same space.
+Indices 6/7/8 are Fisherman, Developer and Driller in the manual's roster order; those
+three positions are **not individually corroborated**, so the $2,000-vs-$5,000 split
+among them carries one assumption. The manual says the Developer is not for sale, and
+its record nonetheless exists — the gate is the dialog's, not the price table's.
+
+**Importer consequence** (not applied in this MR): `LegacyWorldConverter.CreateUniversityPrice`
+should charge per-type cash instead of the flat $1,000 — Miner $1,500, Prospector $500,
+Farmer/Forester/Rancher $1,000, Engineer $2,000, and Driller $5,000 (indices 2/3/5 equal,
+so the only rows that change today are Miner, Prospector, Engineer and Driller). The
+2 paper and 1 expert are now evidenced, not chosen.
 
 The importer's gates are the manual's:
 
