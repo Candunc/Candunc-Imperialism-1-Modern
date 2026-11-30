@@ -286,6 +286,17 @@ When the attacker wins, or the province is undefended:
 
 When the defender wins, the attackers stay where they attacked from.
 
+**Binary detail (2026-11 capture-path pass).** The writers at `0x004A5CA0`/`0x004A3830`/
+`0x004A3200` set only the manager's control word; a separate synchroniser `0x004A3BC0` later
+updates the map owner byte through the `+0xB8` dispatch (body unresolved — the one open link),
+routes the capital through the country `+0x4C`/`+0x50` slots, and skips `owner == -1`
+provinces, so **no capture code writes anarchy**. The loser's survivors retreat to a
+**uniform random** own neighbour (adjacency pool capped at 12) or are removed per the type
+table `LAB_00695527_1`, and a cornered unit is **destroyed**; the winner's regulars move in
+(`0x004A37B0`). Civilians: no civilian write exists anywhere in the capture or elimination
+paths, so the bullet above remains manual-only. See *Verified post-capture control
+synchronisation and elimination* in `definitive-original-data.md`.
+
 ### Healing
 
 At the end of `Conflict`, every regiment **not named in an accepted move or attack** this
@@ -323,7 +334,7 @@ The numbering continues from 6a.
 | 23 | loss = max(1, shot × 5 / DEF). The 5 calibrates an even fight of Regulars to break in about four rounds | **chosen placeholder** |
 | 24 | Entrenchment is the entrenched DEF, so the manual's 20% is not applied twice; artillery never entrenches | chosen reading; artillery from the **release notes** |
 | 25 | The fort reduction, 10% a level and at most three levels, applies to artillery too | **manual** amount (3947–3959); the scope is chosen |
-| 26 | Survivors retreat to the lowest-id own neighbour, else surrender | chosen, from the manual's flee-or-surrender (3913–3915) |
+| 26 | Survivors retreat to the lowest-id own neighbour, else surrender | **contradicted by binary**: retreat is a uniform random own neighbour (pool ≤ 12), surrender-vs-retreat is the type-table flag `LAB_00695527_1[type]`, and a unit with no own neighbour is destroyed, not surrendered |
 | 27 | ~~A captured capital is cleared with no elimination or anarchy~~ **Retracted by 6e**: the capital is still cleared, and its owner is now eliminated at once (rule 38) | was a chosen gap |
 | 28 | A captured province keeps its fort level | chosen |
 | 29 | Healing comes after every battle | chosen timing and intra-pass order; the amount, the cap and the sentinel's meaning (pending order destination, stamped at issuance, cleared by every move path) are the **binary's** |
@@ -430,12 +441,12 @@ diplomaticTiesClosed, tradePoliciesCleared)`. `WorldState.IsEliminated`,
 
 | # | Rule | Standing |
 |---|---|---|
-| 38 | Capturing the province holding a country's capital eliminates it at once, after the capture | **manual** (692–702; both Great Powers and minors, 664–666) |
+| 38 | Capturing the province holding a country's capital eliminates it at once, after the capture | **manual** (692–702; both Great Powers and minors, 664–666) **and the binary's**: synchroniser ancestral-capital branch → `0x004DE860`; the only other static entry is a call at `0x004EA159` (inside `0x004EA150`, not attributed); self-elimination when nothing remains is plausible via the vtable slot but not proven statically |
 | 39 | A capture that leaves a country no province eliminates it even without a capital; a country with no capital that still holds land is not eliminated by losing another province | chosen |
-| 40 | Its task forces and fleets go down, landing sites with them, and its hull counts are zeroed. Cargo it already carries for a deal settled in that turn's `Trade` is still at sea: a task force at war with it may still intercept it in `TradeCancellation`, and the money paid stands (naval rule 26). It intercepts nothing itself, having no task force left | **chosen — a guess**; the manual is silent. `wanted-values.md` §9(b) |
-| 41 | Its treasury, warehouse, workforce, regiments and civilians stay, frozen: the workforce neither eats nor starves, civilians' work neither counts down nor finishes, nothing is bought in `Investment` | chosen |
-| 42 | Every pact, consulate, embassy and trade policy involving it is cleared, both ways. The counts ride on the elimination event, and no `TradePolicyClearedEvent` is raised | chosen |
-| 43 | Elimination is permanent. Ownership is kept, and a province is in anarchy exactly when its owner is eliminated | chosen representation |
+| 40 | Its task forces and fleets go down, landing sites with them, and its hull counts are zeroed. Cargo it already carries for a deal settled in that turn's `Trade` is still at sea: a task force at war with it may still intercept it in `TradeCancellation`, and the money paid stands (naval rule 26). It intercepts nothing itself, having no task force left | **direction confirmed**: `0x00557210` destructs every registry record the loser owns — ships sink, no transfer, no limbo. The at-sea cargo clause is the remake's; the binary destroys the records, cargo question moot |
+| 41 | Its treasury, warehouse, workforce, regiments and civilians stay, frozen: the workforce neither eats nor starves, civilians' work neither counts down nor finishes, nothing is bought in `Investment` | **contradicted for the treasury**: `loser+0x10 := 0`. The 17 per-country sub-managers `+0x850…+0x890` and item container `+0x89C` are destroyed [contents unattributed]; no warehouse-stock, workforce or civilian write is visible, so those clauses are neither confirmed nor denied |
+| 42 | Every pact, consulate, embassy and trade policy involving it is cleared, both ways. The counts ride on the elimination event, and no `TradePolicyClearedEvent` is raised | **confirmed**: relation matrix row+column cleared, all 23 subsidy words `0xFFFF`, attitudes 100, trade-policy matrix cleared both directions (`0x004DE860` items 4, 5, 8, 9, 13, 14) |
+| 43 | Elimination is permanent. Ownership is kept, and a province is in anarchy exactly when its owner is eliminated | **contradicted**: the binary annexes the loser into the conqueror by display code (`+0x0E := conqueror+100`), so the loser's provinces resolve to the conqueror through `0x00514290`; anarchy is only `owner == -1`, which no capture or elimination path ever writes to a province (sites become ownerless, provinces do not) |
 | 44 | From the next turn its orders are set aside before anything is planned, with one `EliminatedCountryOrdersIgnoredEvent` (phase `Diplomacy`) only when they were not empty | chosen |
 | 45 | Eliminated mid-`Conflict`, its later attacks that turn are refused `CountryEliminated`, and `Extraction`, `Transport`, `Feeding`, `Development` and `Investment` skip it. Anarchic provinces "produce no resources" | the production rule is the **manual's**; the skips are chosen |
 | 46 | A regiment, civilian or ship due to it in that turn's `Delivery` is lost, as for a capital already gone (`ShipDeliveryLostEvent` for hulls) | chosen |
