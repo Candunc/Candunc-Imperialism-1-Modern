@@ -1111,6 +1111,85 @@ The tactical-completion path applies, after writing the control field:
 
 **Still open around this path.** The producer that writes the demand into engagement-record dword `+0x8` was not traced, so its unit (regiment count vs capacity points) is unconfirmed; the semantics of engagement flag bits 0/1 in `dword [ESP+0x38]` (which pass allocates for real vs trials) and the lifetime of `+0x840`/`+0x844` across the turn remain unresolved. What *is* settled: capacity is the naval-table Cargo field aggregated per country — never per site, never per task force, never from build bills.
 
+## Verified drowning when a beaten landing loses its capacity
+
+**What the manual claims and what rule 34 guessed.** "If any of your ships are sunk, some of your land forces may
+be drowned" (manual 1780–1781). Army rule 34 guessed roster-end order and an all-drown branch when the site is
+beaten or sunk. Both guesses are wrong in detail; the binary's rule is a random proportional draw against surviving
+capacity.
+
+**Trigger.** The battle-report post-pass `0x0054F340(report, side, side's record)` is called four times: the land
+pass at `0x00558372`/`0x00558382` and the naval resolver epilogue at `0x0055B286`/`0x0055B296` (all four through
+thunk `0x00409719`), once per side with the side's own fleet/task-force record. The post-pass first completes the
+per-side loss array (count word `report + side*2 + 0x24A`, 44-byte records at `report + side*4 + 0x250`, the
+array `0x0054F206` filled the ship entries and stamped ship-pointer tags), then, at `0x0054F3E5`, **if that side's
+record is non-null and its task-force state byte `+0x08` is 5 (landing site)**, converts the province pointer at
+`[record+0x0C]` into a province index via `0x0050E2C0` and calls `0x004076DF` → the drowning handler
+`0x004A6EF0(country, site province index, report)` — the handler's **only call site in the binary**. `country` is
+read from the side's own byte `report + side` (`+0x00`/`+0x01`), so the drowning pass always works on the fleet's
+own country's units. A battle where neither side holds a state-5 record never drowns anything.
+
+**Candidate set.** The handler walks the country's unit container `TCountry(country)+0x44` (`0x006A4370[]`) and
+admits a regiment when **both** hold: its movement-order destination sentinel `unit+0x0C` equals the site's
+province index, and `0x00515E50(unit+0x06, site)` returns 0 — i.e. the unit's current province `unit+0x06` does
+**not** list the site in its province adjacency list (count byte at province-record `+0x08`, word list at `+0x0A`,
+168-byte records via `*(0x006A43D4+0x10)`, at most `0x20` entries). A regiment that can reach the site over land
+is never a candidate: only the overwater journey binds it to the fleet. Admitted units go into a local set
+(vftbl `0x00648F78`) and their weights accumulate.
+
+**Demand unit.** `0x005C3400(unit)` (type-argument variant `0x005C3450`): the regiment's type word `unit+0x04`
+indexes its army purchase record at `0x00695CD0 + type*0x0E`; weight = `word[record+0x04]` when `word[record+0x02]`
+is commodity **16 (armaments)**, else 0; General types 27–29 short-circuit to 1. That is exactly the armaments
+column of *Verified army purchase costs*: Minutemen/Militia/Conscripts 0, Skirmishers 1, Light Artillery 2, …,
+Armor 10. Demand = Σ weights over the candidate set.
+
+**Capacity.** `0x00557170(site index, site province record, 0)` (thunk `0x00403EF9`) — a second reader
+sits in the army-manager pass `0x004A5080` at `0x004A534E`: it sums the same `0x005C3400` weights over
+units holding order kind 1 to the site from a non-adjacent province (`CALL 0x00401695` at `0x004A52FF`,
+the same `0x00403D78` adjacency guard as the drowning handler, with the destination-sentinel test at
+`0x004A52E2`), compares `Σ demand` against this capacity at `0x004A535A`, and on shortfall enters a
+message-building block (`"%d"` format at `0x0069430C`) whose downstream effect on the order was not
+traced. The capacity computation itself: walk the naval manager `0x006A43E4`'s task-force registry (`+0x04` head, chain `+0x2C`) and for each record with word
+`+0x1C` equal to the site index, state `+0x08 == 5` and `[+0x0C]` equal to the site's province record (the
+third-argument `+0x18` filter is 0 here), sums `word[0x00695B90 + ship type*2]` over every entry of the record's
+`+0x10` ship list whose hull word `+0x1C > 0`. `0x00695B90` is the **armaments column of *Verified naval material
+costs*** (Frigate 2, Ship-of-the-Line 5, Raider 3, Ironclad 6, Advanced Ironclad 15, Armored Cruiser 8, Dreadnought
+24, Battlecruiser 18 — and **0 for every transport type**). Ships lost earlier in the same resolution are excluded
+by the hull test (the resolver's own epilogue also splices dead head nodes at `0x0055B052`), so the value is the
+**post-battle surviving capacity**. The walk is not filtered by country: every state-5 fleet sitting at the site
+contributes.
+
+**The draw.** If `demand − capacity > 0`, the handler loops while the shortfall is positive and the candidate set
+is non-empty (`vftbl+0x48` count): roll `0x005E83F0()` (the global PRNG), take `pick = rand % count + 1`, fetch
+the pick-th unit through `vftbl+0x4C` — a **uniform random pick**, not roster order — erase it from the set
+(`0x006021D6` find + `0x0060217D` erase), subtract that unit's own armaments weight from the shortfall, increment
+the drown count, and set the regiment's health word `unit+0x34` to `0xFFAA` (signed −86, a sentinel no living
+regiment carries). Because each pick removes exactly its own weight, the original drowns **just enough randomly
+chosen regiments, measured in armaments, to make the remainder fit**. If the set empties before the shortfall
+closes, nothing further drowns.
+
+**Report and destruction.** When the drown count is non-zero the side's loss array grows: `report + side*2 + 0x24A`
+is raised by the count and `report + side*4 + 0x250` is reallocated to `count*0x2C` bytes, zeroed past the old
+records and the old records copied. The handler then rescans the country's units; each `unit+0x34 == 0xFFAA` unit
+has the sentinel cleared to 0 and is written into the array as a 44-byte record: `word+0x00` = unit type
+(`unit+0x04`), `word+0x02` = `0xFFAA` (status, the slot the ship rows carry their hull in), `+0x04…` = the unit's
+name copied from the std::string at `unit+0x24` (`0x00605797`/`0x00605A29`, ≤ `0x20` bytes), `word+0x24` = strength
+`unit+0x38` divided by 100, `dword+0x28` = `0x61726D79` — the same four-character tag convention that writes
+`0x6E617679` over the ship rows in the post-pass (`0x0054F3C9`) and the `0x72757074` rows recorded in MR !4. The
+regiment is then discarded from the game through its vftbl: `CALL [unit.vftbl+0x30]` followed by the deleting
+destructor `[+0x1C]`. There is no return-home path.
+
+**What this settles.** Drowning is per-loss and proportional, not all-or-nothing and not roster-tail order: zero
+regiments die while the surviving fleets' armaments cost still covers the overwater demand; when it does not,
+randomly chosen regiments die, armaments-wise, until it does. The all-drown case falls out of the same rule —
+capacity is measured in warship armaments and transports contribute 0, so a landing whose escort is wiped out
+drowns every admitted candidate (up to the set, which is the whole country's overwater-bound regiments for this
+site, not merely the ones "aboard"). **Scope correction to *Verified transport capacity*:** that section's
+sentence "never from build bills" holds for the per-country hull pool and the engagement allocator, but the
+per-site refusal/drowning test above *is* a build-bill sum (naval armaments column `0x00695B90`), which is the
+quantity `naval.md` row "capped by the armaments cost of the ships performing it" guessed and army rule 33's
+per-site model assumed. Both metrics coexist in the binary.
+
 ## Additional cost-table leads
 
 The `UCity.cpp` constructor creates these records as generic cost objects. Methods at `0x004B7080`, `0x004B7210`, and `0x004B7320` calculate availability, deduct commodities/cash, and produce order costs.

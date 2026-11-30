@@ -109,7 +109,7 @@ placeholder until the landing path is traced (`wanted-values.md` §8).
 | A landing site is task-force state 5, which the port predicate does not count | **executable**, `definitive-original-data.md` ("Strategic mission construction") |
 | A fleet moving into a zone holding a hostile landing fleet intercepts it, the one exception to a move arriving idle | **manual**, lines 1889–1891 |
 | Enemy fleets "entering or present" in the zone fight the landing fleets on the turn troops cross; sunk ships drown troops | **manual**, lines 1778–1781 and 1940–1942 |
-| The landing force is capped by the armaments cost of the ships performing it | `game-systems.md:272-274`, the owner's reading; **not traced** |
+| The landing force is capped by the armaments cost of the ships performing it | `game-systems.md:272-274`, the owner's reading; **traced**: `0x00557170` sums the naval table's armaments column (`0x00695B90`, transports 0) over live hulls registered state-5 at the site — see *Verified drowning when a beaten landing loses its capacity* in `definitive-original-data.md`; the per-country Cargo-field pool of *Verified transport capacity* is the separate engagement-allocation metric |
 | 29. A site needs no war, may name an ownerless province, and is usable from the next turn; re-ordering it restamps that turn; `None` keeps it | **chosen rule** |
 | 30. The arrival rule's attacker is the arriving side; if both arrived and both hold sites, the lower id | **chosen rule** |
 | 31. The first landing through a site in a turn is attacked by every hostile country's task forces in the zone, any activity, one country at a time in id order, until the site is gone; once per site a turn | **chosen rule — a placeholder** until the landing path is traced |

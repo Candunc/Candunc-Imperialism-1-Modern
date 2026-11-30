@@ -31,8 +31,10 @@ through a **landing site** a task force of the country established on an earlier
 (`naval.md`, rules 29–33). The regiments cross from any coast with a sea path, up to what
 the site's ships can carry this turn; the hostile fleets in the zone fight the site first,
 and ships lost there **drown** the regiments that no longer fit. The survivors then fight
-6b's battle unchanged. **The capacity reading, drowning and the interception battle are
-placeholders** until a PC trace (`wanted-values.md` §8). Rules 31–37 below; still no content
+6b's battle unchanged. **The interception battle is a placeholder** until a PC trace
+(`wanted-values.md` §8); the capacity reading is recovered (chosen rule 33 keeps standing,
+its source now known) and **drowning is recovered** (`0x004A6EF0`, rule 34 below). Rules
+31–37 below; still no content
 bump and no new phase.
 
 **6e** adds **elimination and anarchy**. Taking a country's capital eliminates it on the
@@ -395,7 +397,11 @@ aggregates transport capacity **per country** from the naval table's Cargo field
 Indiaman 4, Clipper 4, Paddlewheeler 8, Freighter 16, warships 0) — never from build-bill
 armaments, never per site — and the landing path spends it with a random hull draw against a
 per-engagement demand; see *Verified transport capacity* in
-[`../disasm/definitive-original-data.md`](../disasm/definitive-original-data.md). The demand's
+[`../disasm/definitive-original-data.md`](../disasm/definitive-original-data.md). (Scope note:
+the per-site **drowning/refusal** check is a second, distinct capacity metric that *is* a
+build-bill sum — Σ naval armaments cost of live hulls registered state-5 at the site,
+`0x00557170`; see *Verified drowning when a beaten landing loses its capacity*. The sentence
+above is about the country pool only.) The demand's
 unit is still untraced, so the site-scoped armaments model below stays as the chosen rule until
 that lands; what is settled is that rule 37's commodity keying has no counterpart in the
 original's capacity read. A site carries **Σ over its live fleets of count ×
@@ -408,14 +414,26 @@ key lookup for commodities, so the armaments commodity is **the one every purcha
 army type's bill holds in exactly its `arms` quantity**; if that does not single one out, no
 site carries anything (chosen rule 37).
 
-**Drowning (chosen rule 34 — a placeholder).** "If any of your ships are sunk, some of your land
-forces may be drowned" (manual 1780–1781). After the site's interception battle (naval rule 31),
-the capacity is recomputed from the surviving ships. If the load no longer fits, regiments drown
-from the **end of the order's roster** — the highest ids, since attackers are sorted — until the
-rest fit; a drowned regiment is removed. If the site lost or was sunk, **every regiment drowns**
-and the landing does not happen: once embarked, troops whose transports are gone do not come
-home. Later landings through the site are judged against what it has left, or against "no ready
-site" if it is gone. A refused landing never embarks, so it never drowns.
+**Drowning (recovered — `0x004A6EF0`).** "If any of your ships are sunk, some of your land
+forces may be drowned" (manual 1780–1781). The original resolves it in the battle-report post-pass
+`0x0054F340` (called from the naval resolver epilogue, and from the land pass, once per side): when
+that side's task-force record is **state 5** at the site, the handler `0x004A6EF0(country, site,
+report)` builds a candidate set — the fleet's country's regiments whose movement destination
+sentinel `+0x0C` is the site province and whose current province is **not adjacent** to the site
+(the overwater-bound units) — sums their **armaments quantities** (their purchase-bill armaments
+line; Generals count 1), and compares against the surviving capacity `0x00557170`: **Σ armaments
+cost of the hulls with hull > 0** across every state-5 task force registered at the site (naval
+material-costs column `0x00695B90` — transports contribute 0, the escort's guns are the capacity).
+If the demand exceeds that, regiments drown **one at a time, drawn uniformly at random** from the
+set, each removing its own armaments weight, until the remainder fits or the set is empty. Each
+pick writes a 44-byte `army` loss record into the side's battle-report loss array (type, status
+`0xFFAA`, name, strength/100) after marking the regiment's health word with the same sentinel, and
+the regiment is then discarded — there is no return-home. So it is **per-loss and proportional**:
+nothing drowns while surviving warship armaments still cover the demand; everything drowns exactly
+when that capacity is 0 — which, because transports carry 0 armaments, means an escort wiped out
+drowns the whole overwater-bound set, not merely the marines "aboard". Full chain in
+*Verified drowning when a beaten landing loses its capacity* in
+[`../disasm/definitive-original-data.md`](../disasm/definitive-original-data.md).
 
 **The battle (chosen rule 36).** The survivors attack through 6b's resolver and `Capture`
 unchanged — same ordinal stream, same retreat and surrender, same experience, and no terrain or
@@ -434,10 +452,10 @@ interception battle, is in `naval.md` under *Landing sites*.
 | 31 | A non-adjacent attack with a ready site is a landing; a ready site is the lowest-id own task force holding a site on the destination, established on an earlier turn, its zone still touching the destination | chosen; the earlier turn is the **manual's** (1943) |
 | 32 | Troops embark from any coast of their province, by any sea path of any length | chosen |
 | 33 | Capacity = Σ count × armaments in each hull's build bill, per site per turn, spent cumulatively; a landing that does not fit is refused whole | **chosen placeholder**; the cap by armaments is `game-systems.md:272-274` |
-| 34 | Regiments drown from the end of the roster until the rest fit; all of them if the site was beaten or sunk | **chosen placeholder** |
+| 34 | Regiments drown one at a time, drawn uniformly at random (each weighted by its own armaments quantity), until the survivors fit the remaining Σ armaments cost of live hulls at the site; candidate set = own regiments bound for the site from a non-adjacent province | **recovered** (`0x004A6EF0`, see *Verified drowning* in `definitive-original-data.md`); replaces the chosen placeholder's roster-end order and beaten/sunk all-drown branch |
 | 35 | The refusal order: adjacent → 6b, then `NotAdjacent`, `NotCoastal`, `NoSeaPath`, `AlreadyOwn`, `NotAtWar`, `NotEnoughLandingCapacity` | chosen |
 | 36 | The survivors fight 6b's battle unchanged; a beaten landing stays home; landed regiments do not heal | chosen |
-| 37 | The armaments commodity is the one every armed type's bill holds in exactly its `arms` quantity | chosen, for want of a key lookup in Core |
+| 37 | The armaments commodity is the one every armed type's bill holds in exactly its `arms` quantity | **verified in the drowning/transport check**: `0x005C3400` keys the purchase record on commodity **16** (`word[rec+0x02] == 16` → quantity `word[rec+0x04]`) |
 
 Row 6d's mutations, each run, red, and reverted (the naval ones are in `naval.md`):
 
