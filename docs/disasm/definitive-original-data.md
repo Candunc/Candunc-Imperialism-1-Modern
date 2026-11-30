@@ -187,6 +187,33 @@ this sentinel branch. The sentinel's full lifecycle is now recovered in
 *Verified order destination sentinel `+0x0C`* below: `+0x0c` is the destination
 province of the regiment's pending move order, and `-1` is "no order issued".
 
+**§9(c): anarchy does not suppress healing.** The healing branch is entered
+on exactly one test — the unit's *own* sentinel word, `CMP word [EDI+0xC],-1;
+JZ 0x004A2160` at `0x004A1FEB` — and the branch body `0x004A2160-0x004A219B`
+reads only unit fields: health `word [+0x34]` `+100` if `<= 400` (`CMP AX,0x190`),
+else clamped to `0x1F4` = 500; then the immobile-type normalisation
+(`type < 7` and `unitTypes[type] + 0xA0 == 0` → `SetOrder(2, -1)`, whose
+destination `-1` leaves the unit healing-eligible). Nowhere in the pass is a
+province owner or anarchy state read. The province index serves only to select
+the list head (`[game +0x10 → world] + 0x98 + idx * 0xA8`) and to key the grouped
+order record built for *ordered* units (record word `+0x10`). The effective-owner
+getter `0x00514290` is called once per province only *after* all 384 provinces
+have completed (`0x004A229D-0x004A22B6`), refreshing the manager `+0x1C` mirror
+the conflict executor later reads — it gates nothing in this pass. A regiment
+standing physically in an ownerless (anarchic) province therefore heals under
+the same single condition as anywhere else: no destination stamped at `+0x0C`.
+Retreating defenders satisfy it trivially, since `MoveToProvince` clears the
+sentinel.
+
+**This is the only heal site.** A whole-image scan for the heal fingerprint
+`mov word [reg+0x34], 0x1F4` finds three stores — `0x004A216A` (the clamp
+above) and `0x005C2D34`/`0x005C2E5D` inside the derived regiment constructors
+`0x005C2CB0` and `0x005C2DF0`, which are spawn-time initial health 500, not
+recovery — and there is no `add word [reg+0x34], imm` form anywhere in the
+image. The pass's identity as the healing slot is confirmed on the army-manager
+vftbl `0x0064C928`: slot `+0x2C` (`.rdata 0x0064C954`) holds thunk
+`0x00405006` = `JMP 0x004A1F80`.
+
 ## Verified order destination sentinel `+0x0C`
 
 The regiment word at `+0x0C` is the destination province index of the pending
