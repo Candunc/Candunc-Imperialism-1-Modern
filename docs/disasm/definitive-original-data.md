@@ -1143,9 +1143,13 @@ is commodity **16 (armaments)**, else 0; General types 27–29 short-circuit to 
 column of *Verified army purchase costs*: Minutemen/Militia/Conscripts 0, Skirmishers 1, Light Artillery 2, …,
 Armor 10. Demand = Σ weights over the candidate set.
 
-**Capacity.** `0x00557170(site index, site province record, 0)` (thunk `0x00403EF9`) — the same function the
-`insufficient transport capacity` refusal path (`0x004A5080`, popup string `0x006A17C0`) consults. It walks the
-naval manager `0x006A43E4`'s task-force registry (`+0x04` head, chain `+0x2C`) and for each record with word
+**Capacity.** `0x00557170(site index, site province record, 0)` (thunk `0x00403EF9`) — a second reader
+sits in the army-manager pass `0x004A5080` at `0x004A534E`: it sums the same `0x005C3400` weights over
+units holding order kind 1 to the site from a non-adjacent province (`CALL 0x00401695` at `0x004A52FF`,
+the same `0x00403D78` adjacency guard as the drowning handler, with the destination-sentinel test at
+`0x004A52E2`), compares `Σ demand` against this capacity at `0x004A535A`, and on shortfall enters a
+message-building block (`"%d"` format at `0x0069430C`) whose downstream effect on the order was not
+traced. The capacity computation itself: walk the naval manager `0x006A43E4`'s task-force registry (`+0x04` head, chain `+0x2C`) and for each record with word
 `+0x1C` equal to the site index, state `+0x08 == 5` and `[+0x0C]` equal to the site's province record (the
 third-argument `+0x18` filter is 0 here), sums `word[0x00695B90 + ship type*2]` over every entry of the record's
 `+0x10` ship list whose hull word `+0x1C > 0`. `0x00695B90` is the **armaments column of *Verified naval material
