@@ -229,6 +229,81 @@ The unattributed function at `0x005C4C60` is not the tactical resolver: its
 strings and caller form randomized battle-report prose. Do not use that range
 as evidence for tactical mechanics.
 
+## Treasury adjustment through power vtable slot +0x38 and verified callers (issue #3 item A)
+
+**Slot correction first.** The treasury-adjusting power-class vtable slot is `+0x38`,
+holding thunk `0x00403995` → `0x004D7AE0`: `this->+0x10 += amount`. Slot `+0x3C` (thunk
+`0x00408693` → `0x004D8000`) is **not** a money mutator. Eight vtables carry
+`0x00403995` at `+0x38`: `0x00653868`, `0x00653938` (player), `0x00653C90`,
+`0x00654088` (AI), `0x0065B3D0`, `0x0065B728`, `0x0065BA80`, `0x0065BDE0`; the variant
+table at `0x0065B078` does not. The country-object spawn routine `0x0057CDA0` builds
+these objects (sizes `0x964` / `0xB70` per branch) and stores them into
+`0x006A4370[country]` **and** its shadow `0x006A4310[country]` — both globals are the
+same per-country power-object array.
+
+**Census method.** Raw `.text` scans for indirect calls through `[reg+0x38]`
+(`FF /2` disp32 `0x38`, the disp8 form, and SIB forms) found 164 indirect sites plus one
+direct `E8` to the thunk at `0x00540A0C`, spread over ~100 functions (98 confirmed hosts).
+Because unrelated classes also own a `+0x38` slot, attribution is by the **receiver** of
+each site, never the slot number: receivers `0x006A4310[c]` / `0x006A4370[c]` / `this`
+of a verified power method are treasury writes; the singleton at `0x006A1344` and the
+dialog-builder class are negative controls.
+
+**Verified treasury-write sites** (amounts raw-decoded from the pushed argument, dollars,
+unscaled):
+
+| site | host | receiver | amount | semantics |
+|---|---|---|---|---|
+| `0x004DE3BC` | `0x004DE340` (subsidy setter, vtable `+0x1D4`) | `this` | `+old_pct` | treaty re-target: own funds `+= old_pct`, committed `+0xAC −= old_pct` |
+| `0x004DE3E4` | same | `this` | `−new_pct` | books new treaty: own funds `−= new_pct`, `+0xAC += new_pct` |
+| `0x004DE610` | `0x004DE5E0` | `0x006A4310[country]` | `+pct` | subsidy payout: `powers[country].funds += this.(+0xE0+2·country) & 0x3FFF`; payer `+0xAC −= pct` |
+| `0x004DE005` / `0x004DE020` | `0x004DDFC0` | `this` | `+500` / `+5000` | treaty-word switch at `this+0xB2+2n`: `0x0133 → +500`, `0x0134 → +5000` |
+| `0x004DE08B` / `0x004DE0AD` | `0x004DDFC0` | `this` | `−500` / `−5000` | branches 5/6, gated by affordability slot `+0x1E8` |
+| `0x005594F6` / `0x00559516` | `0x00558960` (naval outcome) | `0x006A4310[i]` | `−(a·b)` / `+(a·b)` | loser-side power debited a product, winner-side power credited a product (`imul` of two short/int factors) |
+| `0x005B0B50` | `0x005B0B30` | `0x006A4370[p3]` | `−cost[p2]` | charges expense type `p2` to power `p3` and sets a flag byte at `mgr+0x268+p2+29·p3`; cost table `0x0066AAE8` starts `[0, 0, 1000, 1000, 1500, 1500, 1500, 1500, 3000, 3000, 3000, 6000]` |
+| `0x005B0BCE` | `0x005B0BB0` | `0x006A4370[p3]` | (same family) | sibling charge path |
+| `0x005AFA52` | `0x005AF980` | `0x006A4370[i]` (per-power loop; aliveness test `0x00581280`) | `−amount` | charges every alive power and sets a `+0xE8` flag byte |
+| `0x004D3481` / `0x004D37F8` | `0x004D3310` / `0x004D3610` | `0x006A4370[idx]` (index read from `mgr+0x2E`) | `+amt` / `−amt` | credit / debit of the active power; the debit site formats event string id `0x2335` |
+| mixed, 8 sites incl. `0x00547B8A` | `0x00545940` (diplomacy AI pass) | several receivers | — | powers-table receivers and `0x006A1344` message-queue pushes coexist; not every site is money |
+
+**Affordability formula (new).** Vtable `+0x1E8` = `0x004DE790`:
+`affordable(cost) = (max(0, funds@+0x10 + reserve@+0x8F0 / 100) − committed@+0xAC) − cost > 0`.
+
+**Negative controls.** The 12 hosts whose `+0x38` receiver is `*0x006A1344` push onto a
+message/event queue; the 30 sites in `0x00500680` build dialog-widget layout records; the
+remaining ~45 hosts call `+0x38` on receivers whose class is not resolved from local
+dataflow — those are **inconclusive** and must not be counted as treasury writes.
+
+## `.imp` save power records: funds and income fields (issue #3 item B)
+
+Corpus of five saves (`IBMA>` magic at 0, 13-byte slot-label field at `0x0C`, no
+checksum, 'Had' marker at `0x1980`, sizes 403,125–440,709 B). The label field is
+null-terminated **without clearing the remainder**: an "Unused" slot still shows stale
+bytes `ave -` after the terminator.
+
+Each in-game power serializes as a **variable-length record** (start spacing observed
+`0x2077`–`0x246C` — there is no fixed stride), located by its duplicated-name header:
+`u8 len, name, u8 len, name, u16, 0xFFFF, 0x0019`. Define the record base as the byte
+right after the second name copy. Fields:
+
+| offset | width | field | evidence |
+|---|---|---|---|
+| `+0x42` | dword | **treasury** | **causally pinned twice**: slot4→slot5 differ only in this dword (`50000 → 777777`) and slot0→slot1 only in this dword (`50000 → 12345678`); both tamper values survived a load→re-save cycle |
+| `+0x46` | dword | candidate income (scenario-dependent per-power values 986–5646) | structural: identical offset across 7 powers × 5 files; **not** causally pinned |
+| `+0x4A` | dword | constant `0xFFFFFFFF` | all records, all files |
+| `+0x4E`+ | — | repeated `00 64` word run (a run of 100s, attitude-like) | layout not fully decoded |
+
+The seven powers extract consistently per scenario (player record ` Had`; AI records
+`Zimm`, `Kem`/`Patagon`, `Haxaco`, `Devron`, `Ordune`, `Deneb`); every AI record starts
+at funds 10000 and the player at 50000. The `u16` at base `+0x00` is nonzero only on the
+player record (`1` or `2` across files) — plausible human-player index, unproven.
+
+Volatile non-game state: seven pointer-like dwords at `0x1984–0x199C` and a `u16` at
+`0x19AE` differ between a mid-session save and its post-load re-save (zeroed on load);
+do not treat them as game state. The previously recorded absolute funds position
+`0x500CD` is scenario/layout dependent (player is the 2nd record there, the 3rd in the
+slot0 pair); use the name-header locator, not an absolute offset.
+
 ## Verified original map geometry
 
 The `UMap.cpp` coordinate routines establish a 108 Ã— 60 legacy cell grid. Internally, horizontal positions use a doubled coordinate, so the row-major cell index is `floor(horizontal_subcoordinate / 2) + 108 * y`; the vertical coordinate is bounded to 0 through 59. The six signed neighbor offsets are read from `0x00696E70` and `0x00696E80`.
