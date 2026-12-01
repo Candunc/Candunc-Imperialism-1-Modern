@@ -364,11 +364,15 @@ price = clamp(price + sign(d)·step,  round(0.1 · opening), 32000)
 - The record table also settles two side questions: the 17 records are the fifteen roster
   commodities **plus oil and fuel (tradable, live prices)**, and ids 21/22 return constants
   500/200 — the manual's gem and gold prices.
+- **The record-index→commodity-name mapping is now pinned** (see
+  `definitive-original-data.md` §4): the names live in a 23-entry stride-`0x1E` ANSI table
+  at `0x0069A050`, 0-based, id = index, repeated verbatim (same order, slot 18 `Fruit`) by
+  the `STR#ENU.GOB` UI string run at file offset `0xE152`; the 17 baselines reproduce all
+  six pegs exactly under this alignment.
 
 Still open in this area (does not block the swap): whether one tick of the era counter is a
 turn or a calendar quarter (the incrementer is reached only through the phase engine's
-indirect dispatch), and the record-index→commodity-name mapping (strongly implied by the
-peg graph and baselines, not yet pinned by a name table).
+indirect dispatch).
 
 **How we will check it.** It slots straight into `ITradeMarket`, which exists to be replaced
 — no other code changes. The swap has *not* happened yet; this card recovered the rule only.

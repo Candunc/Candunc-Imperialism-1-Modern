@@ -582,14 +582,59 @@ p12 = 3 * p6                               p16 = ( p15 + 3*p11 ) / 2
 ids 13, 14 and 15 take the generic path despite sitting in the jump table. The peg shape is
 always `3 × input-side cost` optionally averaged with `derived-good / 3`: a material or
 good is kept on its recipe ladder relative to its inputs, and supply/demand cannot move a
-pegged record at all. The 17 baselines, this peg graph and the recipe table agree
-(commodity names below are the inferred mapping — the structure is verified, the naming
-hypothesis is not): `rec0–4 = cotton, wool, timber, coal, iron (100)`, `rec5 = horses
-(300)`, `rec6 = oil (100)`, `rec7 = canned food (100)`, `rec8 = fabric ← cotton+wool,
-clothing/3`, `rec9 = lumber, rec10 = paper ← 3 × timber`, `rec11 = steel ← coal+iron,
-hardware-or-armaments/3`, `rec12 = fuel ← 3 × oil`, `rec13 = clothing`, `rec14 =
-furniture`, `rec15`/`rec16 = the two steel goods`, with `p16` chaining off the *freshly
-written* `p11` of the same turn.
+pegged record at all. With the roster names now pinned (see the next subsection) the pegs
+read: `p8 fabric = (clothing/3 + 3*((cotton+wool)/2))/2`, `p9 lumber = (furniture/3 +
+3*timber)/2`, `p10 paper = 3 × timber`, `p11 steel = (hardware/3 + 3*((coal+iron)/2))/2`,
+`p12 fuel = 3 × oil`, `p16 arms = (hardware + 3*steel)/2`, with `p16` chaining off the
+*freshly written* `p11` of the same turn.
+
+### The record-index → commodity-name mapping (pinned)
+
+The record index *is* the commodity id, `0`-based, and the name roster is a 23-entry
+fixed-stride table in the executable's `.data` at `0x0069A050`: 23 NUL-padded ANSI
+strings, stride `0x1E` (index `i` at `0x69A050 + 30·i`). In memory order (index 0 first):
+
+| id | name | | id | name | | id | name |
+|---|---|---|---|---|---|---|---|
+| 0 | Cotton | | 8 | Fabric | | 16 | Arms |
+| 1 | Wool | | 9 | Lumber | | 17 | grain |
+| 2 | Timber | | 10 | Paper | | 18 | produce (UI: Fruit) |
+| 3 | Coal | | 11 | Steel | | 19 | fish |
+| 4 | Iron | | 12 | Fuel | | 20 | livestock |
+| 5 | Horses | | 13 | Clothing | | 21 | gems |
+| 6 | Oil | | 14 | Furniture | | 22 | gold |
+| 7 | Food | | 15 | Hardware | | | |
+
+The ids the manager never stores records for land exactly where §4 predicted: 17–20 are
+the four untradable foods, and 21/22 are gems/gold — the getter's hardcoded `21 → 500`,
+`22 → 200` are the manual's gems $500 and gold $200, so the constants *and* the names now
+agree on the same two slots. The 17 stored records are ids 0–16: the fifteen roster
+commodities plus oil (6) and fuel (12). The table itself has no address-taken xref (it
+lives in the same `.data` string run as the RTTI class names); the mapping is nevertheless
+**verified**, because three independent checks all close on it and nothing else:
+
+1. **The UI text pack repeats it.** `Data/STR#ENU.GOB` (a resource-only PE) carries the
+   same 23-item list as one run of length-prefixed UTF-16 strings at `.rsrc` file offset
+   `0xE152`: `Cotton Wool Timber Coal Iron Horses Oil Food Fabric Lumber Paper Steel Fuel
+   Clothing Furniture Hardware Arms Grain Fruit Fish Livestock Gems Gold` — same slots,
+   same order; only slot 18 differs (`Fruit` in the UI list, `produce` in the `.data`
+   copy). The manual's food-resource sentence ("grain, livestock, fruit, fish") matches
+   slots 17–20 under this alignment.
+2. **The opening prices reproduce every peg.** Feeding the 17 baselines from `0x0069A910`
+   (`100×5, 300, 100, 100, 300×5, 900×4`) through the six peg formulas at zero rounding
+   error yields each pegged record's own baseline exactly: fabric `300 = (900/3 +
+   3·(100+100)/2)/2`, lumber `300`, paper `300 = 3·100`, steel `300`, fuel `300 = 3·100`,
+   arms `900 = (900 + 3·300)/2` with steel read freshly. The 100/300/900 tiering of
+   `formulas/trade.md` holds contiguously over exactly the ids this table names
+   raw(0–6,7), material(8–12), goods(13–16), with horses (5) the documented exception.
+3. **The peg endpoints are the recipe table's own commodities.** All six pegged slots are
+   recipe outputs (fabric, lumber, paper, steel, fuel, arms) and every operand slot is
+   that recipe's input or consumer; no permutation of the names outside this alignment
+   makes all six formulas read as recipe ladders at once.
+
+Note the id space here is the *engine's record id*, which is not the merchant-marine
+"commodity order" (`Clothing` first) that `docs/formulas/trade.md` documents for deal
+settlement priority — two different orderings over the same set, no contradiction.
 
 **All other commodities use the generic rule**, which is neither a fixed percentage nor a
 clearing function but the larger of the two, in the direction of imbalance. With `d` =
