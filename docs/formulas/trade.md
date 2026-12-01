@@ -403,7 +403,8 @@ proportional step, sized by `(deficit-country count − Σ sellers eraBase^(surp
 at 10% of the opening price and capped at 32,000, and six of the seventeen records are pegged
 to other records' prices instead of clearing. Full derivation in
 [`../disasm/definitive-original-data.md`](../disasm/definitive-original-data.md),
-"Verified trade phase: the between-turn world-price rule". The rule is genuinely emergent
+"Verified trade phase: the between-turn world-price rule" (including the era counter's unit:
+one tick per End Turn, so `eraBase` steps once every four turns). The rule is genuinely emergent
 either way: this turn's price shapes what countries offer, which sets next turn's price.
 
 `ProportionalTradeMarket` still ships the **older guess** — a fixed percentage step outside
