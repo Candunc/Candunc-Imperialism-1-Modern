@@ -422,8 +422,11 @@ public sealed class LegacyWorldConverterTests
     [Fact]
     public void EveryImportedCivilianIsSoldAtTheUniversityAndThreeAreGated()
     {
-        // One expert is the manual's ("one expert worker for each new civilian");
-        // the two paper and $1,000 are guesses, labelled so in university.md. The
+        // One expert and two paper are recovered: every record of the executable's
+        // University table at 0x00695C50 charges them (university.md, "The price is
+        // recovered"). So is the cash, and it is PER TYPE — the table's nine records
+        // run 1,500 / 500 / 1,000 / 1,000 / 2,000 / 1,000 / 1,000 / 2,000 / 5,000 in
+        // 0-based civi order; the importer declares seven of the nine types. The
         // gates are the manual's Benefits of Technology Table, resolved by key.
         var result = LegacyWorldConverter.Convert(
             CreateMap(1, 1, LandCell(0, 0)),
@@ -442,11 +445,23 @@ public sealed class LegacyWorldConverterTests
         {
             var price = Assert.IsType<CivilianPurchaseContent>(type.Purchase);
             Assert.Equal(1, price.ExpertWorkers);
-            Assert.Equal(1_000, price.Cash);
             var paper = Assert.Single(price.Commodities);
             Assert.Equal("commodity.paper", paper.Commodity);
             Assert.Equal(2, paper.Quantity);
         });
+        Assert.Equal(
+            new Dictionary<string, long>(StringComparer.Ordinal)
+            {
+                ["civilian.miner"] = 1_500,
+                ["civilian.prospector"] = 500,
+                ["civilian.farmer"] = 1_000,
+                ["civilian.forester"] = 1_000,
+                ["civilian.engineer"] = 2_000,
+                ["civilian.rancher"] = 1_000,
+                ["civilian.driller"] = 5_000,
+            },
+            document.CivilianTypes.ToDictionary(
+                static type => type.Key, static type => type.Purchase!.Cash));
 
         var gates = document.CivilianTypes.ToDictionary(
             static type => type.Key, static type => type.Purchase!.RequiredTechnology);
