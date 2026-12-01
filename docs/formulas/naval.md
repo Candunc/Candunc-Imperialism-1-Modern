@@ -463,6 +463,15 @@ land. An ownerless province may be named. "You cannot move land forces on the tu
 site is established" (line 1943), so a site is ready only when `LandingSince` is an earlier
 turn, and **re-ordering a landing, even at the same province, restamps it**: it is a new
 site. A `None` mission spends nothing and keeps the site (rule 8).
+**The restamp is mechanism-free in the original (executable-backed).** There is no
+`LandingSince`-shaped field anywhere: site presence is the per-turn stamp bit
+`1 << (country & 0x1F)` at `province+0xA1`, wiped for all 384 province records at the start of
+every naval pass (`0x005577B0`, single call site `0x0057F365`) and re-ORed by `0x00556100` for
+every task force still in state 5. Re-ordering at the same province keeps the site because the
+same branch restamps it — and it resets no age, because no age exists to reset; a task force
+that leaves state 5 loses the site at the next pass, matching rule 32's persistence clause.
+Readiness is expressible as "an own task force is in state 5 at that site this turn" — see
+*Verified: there is no site-age gate on landings* in `definitive-original-data.md`.
 
 **What a site does not do (chosen rule 32).** It is state 5, so `PortAccess`, which counts only
 the patrol state, never counts it: it cuts no port. It intercepts no merchant either; only a
