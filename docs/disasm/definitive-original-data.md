@@ -694,6 +694,162 @@ asymmetry is why a world of desperate small buyers can outbid a single huge sell
 price direction, and why the era tables matter: as `eraBase` sags toward 1.01, weighted
 surplus shrinks and the same physical oversupply pushes prices down less over time.
 
+## Verified diplomacy phase: subsidies, the attitude matrix, and the bidder order
+
+Recovered statically on 2026-11-28 and re-verified against this exact binary on 2026-12-01
+(each function below re-decompiled, each thunk and vtable slot re-read from the raw file);
+the setter was additionally round-tripped live in-game (`poke → save` and `tamper → load`)
+on 2026-11-28. This settles the bidder/subsidy wants of
+[wanted-values.md](wanted-values.md) §4.
+
+### The country manager and its pair matrices
+
+The **country manager** is a `0x18DC`-byte object at `DAT_006a43d0` (ctor `FUN_004ee6c0`,
+vptr `0x00654D90`, 40 slots; init `FUN_004ee7a0`). It owns a family of 23×23 signed-word
+pair grids indexed `[y*0x17 + x]`, kept symmetric by the writer:
+
+| Offset | Content | Default |
+|---|---|---|
+| `+0x79C` | **attitude** toward each partner power | 0 |
+| `+0xBBE` | last diplomatic event code per pair | 0 |
+| `+0xFE0` | turn stamp of last pair change | `0xFFFF` |
+| `+0x1402` | pair war/peace state (0 = war, 2 = peace) | 0 |
+
+The attitude writer is manager vtable `+0x28` = `FUN_004efcb0(a, b, value)`: clamp the value
+to `0…0xFF`; force it to **at least 50 when the two countries are not adjacent**; after
+writing, mirror the cell through slot `+0x2c`. Display code normalizes with
+`value * 100 / 0xFF` (`FUN_004f0e20`) — the matrix is a 0–255 scale, not a percent.
+
+The attitude matrix is **recomputed, not incrementally updated**: two refresh loops
+(`0x005B2DA0`, `0x005B3400`) iterate all power pairs `x, y < 7` over the power array
+`DAT_006a4310`, call `partnerPower->vtable+0x1e8(x)` for each pair, and store the result
+through `manager->vtable+0x28` (verified at `0x005B2E5F`/`0x005B2E76`).
+
+### The subsidy: a treaty word with two vtable gates
+
+A subsidy is stored on the **grantor's** power object as a per-pair treaty word,
+`word[power + 0xE0 + 2*country]`: `0xFFFF` means no subsidy, otherwise the **low 14 bits
+(`& 0x3FFF`) are the percent itself** — the percent flows in verbatim, with no scaling
+anywhere in the chain. The running sum of every percent commitment the power is paying
+lives at `power + 0xAC`.
+
+Both power vtables, `0x00654088` and `0x00653938`, share the whole chain, and every entry
+is a thunk island; the three subsidy thunks have **zero direct `E8` callers** (verified by
+a full `.text` scan — there is no non-vtable path to any of them):
+
+| Slot | Thunk | Target | Role |
+|---|---|---|---|
+| `+0x38` | `0x00403995` | `FUN_004d7ae0` | treasury adjustment, fired once per committed-sum change |
+| `+0x1D4` | `0x004042FF` | `FUN_004de340` | **subsidy setter** |
+| `+0x1DC` | `0x00404160` | `FUN_004de700` | **affordability gate** |
+| `+0x1E8` | `0x0040658C` | `FUN_004de790` | **attitude provider** |
+
+Setter `FUN_004de340(country c, newVal)`, verbatim shape:
+
+```c
+old = word[power+0xE0 + c*2];
+if (newVal != old) {
+    if (newVal != 0xFFFF && !vtable+0x1DC(c, newVal)) return false;   /* the gate, below */
+    if (old    != 0xFFFF) { power->committed(+0xAC) -= (short)(old    & 0x3FFF); vtable+0x38(); }
+    if (newVal != 0xFFFF) { power->committed(+0xAC) += (short)(newVal & 0x3FFF); vtable+0x38(); }
+    word[power+0xE0 + c*2] = newVal;
+}
+/* side effect when the grantor has a human player, newVal is a real subsidy, and any
+   third power t has manager->attitude(+0x79C)[t][c] > 0xF9: raise event string 0x2753
+   (a "treaty upset" notification) through the settings object vtable +0x84. */
+```
+
+Affordability gate `FUN_004de700(c, newVal)`: the new percent is payable when
+
+```c
+current = ((short)word[power+0xE0 + c*2] > 0) ? word & 0x3FFF : 0;   /* signed guard */
+funds   = max(0, power->[0x10] + power->[0x8F0] / 100);              /* treasury + economy pool */
+return current - (newVal & 0x3FFF) + funds >= 0;                     /* headroom covers the delta */
+```
+
+`+0x8F0` is a per-period economy pool — initialized `0x653498[difficulty]*225` at
+`0x004D8A98`, updated from the per-difficulty tables at `0x653498/0x6534B0/0x6534C8/
+0x6534E0/0x6534F8/0x653510` at `0x004DB3C0`, restored by the save-record handler at
+`0x00547327` — **not** a subsidy field.
+
+### How subsidies reach trade: headroom into attitude into acceptance
+
+The attitude provider `FUN_004de790(c)` returns, for the grantor toward partner `c`:
+
+```c
+v = max(0, treasury(+0x10) + economyPool(+0x8F0)/100) - committed(+0xAC) - c;
+```
+
+— the grantor's money headroom minus all percents it is already paying, minus the partner
+index. The partner-index term is what orders equal-money partners deterministically. Port
+caution: the function's last instruction is `SETNS AL`, so the provider's raw return carries
+the sign of `v` in bit 0 and `v >> 8` above it; the clamps that actually shape the matrix
+are the writer's (`0…0xFF`, at least 50 when non-adjacent). The 2026-11-28 report's shorthand
+"clamped 0–255 in the provider" describes the matrix outcome, not the provider's encoding.
+
+The consumer is the AI **buy-acceptance test** `FUN_004E8040` (power vtable `+0x274` of the
+variant built at `0x4E6AB9`/`0x4E6B64`). Structure, verified 2026-12-01: bail out when
+manager `+0x60` says the commodity is already being traded; sum own and trade-partners'
+desire floats (power vtable `+0x23c`/`+0x240`; partners via manager `+0x8c` count and
+`+0x90` indexed partner — partners being the `== 2` entries in the `+0xBBE` event grid);
+take `maxDesire` over all live powers (`DAT_006a4370…0x6A438C`, the seven-power array);
+read `attitude[buyer][seller]` at `manager+0x79C + (buyer*23 + seller)*2`; then
+
+```c
+score  = 0.5 * ( maxDesire/demandSum
+               + (attitude[buyer][seller] + minPrice) / (adjacencyIndex + demandSum + 100) );
+accept = (offerValue <= score)                     /* offerValue = power vtable +0x228 */
+```
+
+with `minPrice` the max of own and partners' `+0x240`, and `adjacencyIndex` the settings
+scalar `(*DAT_006a20f8)[+0x2c]` rounded `(x + x/4)/4` and capped at 60. (Correction to the
+2026-11-28 draft: the second denominator also carries `demandSum`, and acceptance is
+`≤`, not `<`.) Note what the provider formula does **not** do: it subtracts the grantor's
+*own* committed sum and the partner index — the recipient's percent is never read back as a
+number. The subsidy acts on trade through this headroom-derived matrix entering the
+acceptance threshold linearly; there is no percent-ranked bidder list in this path at all.
+
+### The bidder ordering itself
+
+The list an offer passes down is produced by manager vtable `+0x40` = `FUN_004f1630`:
+
+```c
+score[i] = Σ manager->[+0x1824][i][0..3]     /* four dwords summed per power, 7 rows */
+/* selection sort over live powers (power array DAT_006a4310[i] != 0); a tie is broken by
+   FUN_005e83f0() & 1 — a coin-flip re-rolled on every call, non-deterministic. */
+```
+
+The `+0x1824` score grid is persisted — copied by the save and load handlers with `rep
+movsd` at `0x005483F6` and `0x0054C50E` — but **no gameplay writer was found** for it; what
+accumulates into those score rows is the one residual gap in this section. What is settled:
+the order is by accumulated per-pair score with random tie-breaks — not by current subsidy
+percent (which is the remake's v31 chosen rule), and not id order.
+
+### The subsidy buttons' percents — exhaustive negative, plus a named lead
+
+The percent ladder **is not stored as data anywhere**: word/dword/byte scans of
+`Imperialism.exe`, of every file under `game/`, and of all 43 `TABLE` resources in
+`tabsenu.gob` return zero hits for `5,10,25,50,75,100` in any width. The six buttons exist
+statically only as six consecutive `STR#ENU.GOB` ordinals **1702–1707** (the dialog title is
+ordinal 1661, "Subsidy", `push 0x67D`). The six `push imm32` sites at `0x466938 / 0x466BE7 /
+0x467549 / 0x468418 / 0x4692EA / 0x46A1BB` that an earlier read took for the percentages are
+dialog-builder layout arguments — a column index, object sizes `0x94`/`0x98`, geometry
+constants, `"picture"/"pict"/"tool"` template names. The six button command handlers were
+never enumerated statically; the dialog regions around those pushes reject
+`create_function` and must be read with `disassemble_bytes`.
+
+Because the setter applies the percent verbatim, a port needs only "button N ⇒
+`vtable+0x1D4(country, percent)`". And the value space is not 5/10 alone: `README11.TXT`
+documents a hidden feature ("Metterclicking") — holding **Ctrl** and clicking a Minor
+Nation with a subsidy selected makes the Foreign Minister compute and place *the* subsidy
+that makes you that nation's favorite trade partner, or a **100% subsidy** if no percent
+can achieve it. So 100 is a placeable percent, a deterministic favorite test exists that
+`vtable+0x1D4` flows into, and the ctrl-click handler is the recommended next trace target:
+it *is* the favorite test in executable form, and its arithmetic pins the ladder the
+buttons offer. `README.TXT` §VIII.C independently confirms the Great-Power rule recorded
+from the release notes (`game-systems.md` "Release-notes correction"): between Great
+Powers a subsidy governs only the grantor's own commodities.
+
 ## Additional cost-table leads
 
 The `UCity.cpp` constructor creates these records as generic cost objects. Methods at `0x004B7080`, `0x004B7210`, and `0x004B7320` calculate availability, deduct commodities/cash, and produce order costs. Their owning action/list labels remain unresolved:

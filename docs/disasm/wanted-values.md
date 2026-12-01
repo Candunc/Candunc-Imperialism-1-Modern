@@ -383,11 +383,27 @@ Turn state machine `0x0057DA70`; see
 Sanity: the soak currently sells 1,534 units for about 1.2 million over a century, so a curve
 that changes that by orders of magnitude is worth a second look.
 
-Also wanted, same area: **whether the bidder ranking is what we think.** The manual says
-relations plus subsidies; since v31 we rank by subsidy alone, ties in id order, and label it a
-chosen rule pending relations; a Great Power seller ranks by nothing, per the release-notes
-rule (`game-systems.md:204-206`), which README.TXT / README11.TXT should confirm. Also wanted: **the subsidy buttons' percentages** — we ship the
-tutorial's 5 and 10, and nothing in the extraction names a level or a third button.
+Resolved since (does not block the swap): **the bidder ranking and the subsidy ladder.**
+The original does *not* rank bidders by subsidy percent, and `README.TXT` §VIII.C confirms
+the Great-Power release-notes rule outright (`game-systems.md:204-206`), so that open
+question closes as *our ranking is a chosen approximation, not the original's mechanism*.
+The subsidy is a per-pair treaty word `power+0xE0+2*country` (`0xFFFF` = none, low 14 bits =
+the percent verbatim, grantor's commitment Σ at `power+0xAC`), written through power vtable
+`+0x1D4` (`FUN_004DE340`), gated for affordability at `+0x1DC` (`FUN_004DE700`: headroom
+`max(0, treasury + economyPool/100)` must cover the delta), with the treasury adjustment at
+`+0x38`; all three are vtable-dispatched only (zero direct callers). It reaches trade
+through the attitude provider `+0x1E8` (`FUN_004DE790`: grantor headroom − Σ committed −
+partner id, recomputed each refresh into the manager's `+0x79C` pair matrix at
+`0x005B2DA0`/`0x005B3400`), which the AI buy-acceptance test `FUN_004E8040` folds into its
+threshold linearly. The offer queue itself (`FUN_004F1630`, manager `+0x40`) sorts powers by
+an accumulated score grid at `manager+0x1824` and **coin-flips ties**; what feeds that grid
+is the one residual gap. The **buttons' percentages remain open as data** — the ladder
+appears in no file (exhaustive scan) and the buttons exist only as `STR#ENU.GOB` ordinals
+1702–1707 — but the percent flows verbatim, so a port needs only "button N ⇒
+`vtable+0x1D4(country, percent)`", and `README11.TXT`'s Ctrl-click "Metterclicking" bonus
+proves 100% is placeable and that a deterministic favorite test exists, whose ctrl-click
+handler is the named next trace target. Full chain, re-verified 2026-12-01:
+[`definitive-original-data.md`](definitive-original-data.md), "Verified diplomacy phase".
 
 ---
 
