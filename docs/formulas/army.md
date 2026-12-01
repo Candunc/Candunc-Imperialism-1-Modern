@@ -387,10 +387,18 @@ destination, checked live. If several are ready, the lowest task-force id carrie
    ownership.
 6. The load does not fit what the site has left: `NotEnoughLandingCapacity`.
 
-**Coast and sea path (chosen rule 32).** Troops embark from any coast of their own province, not
-only the site's own zone, and **the path has no length limit**: they "move directly across the
-seas", and the fleet already sailed there. Whether the original makes them embark on the site's
-coast is a trace target.
+**Coast and sea path (executable-backed rule 32).** The embark point is the province the army
+stands in; the original never compares coasts with the site's zone and has no distance limit. A
+**friendly-beachhead** order checks no coast at all: the overwater issue `0x004A3F30` gates only
+on the country transport-weight budget `TCountry+0x900` (init 15 at `0x004D8CC0`, spent per order
+at `0x004A3FCD`, never incremented — a lifetime allowance, not a per-turn capacity). Coast gates
+exist only on the **enemy-beachhead assault** `0x004A5080`, and only when the ordering province is
+not adjacent: its own coast list (province record `+0x3A` count, `+0x42` sea-zone words) must hold
+a zone whose runtime node has flag byte `+0x1C` bit 2 (`0x00518A20`) **and** passes the
+six-neighbour blockade predicate `0x00513CA0` (`0x00518AA0`), plus site capacity
+`0x00557170` ≥ new + in-flight demand. Both guards are one-hop over the ordering province's own
+list — the "embark on the site's coast" question is settled **no**. See *Verified embarkation
+gate* in [`../disasm/definitive-original-data.md`](../disasm/definitive-original-data.md).
 
 **Capacity (chosen rule 33 — a placeholder; the original's source is recovered).** The binary
 aggregates transport capacity **per country** from the naval table's Cargo field (Trader 2,
@@ -450,7 +458,7 @@ interception battle, is in `naval.md` under *Landing sites*.
 | # | Rule | Standing |
 |---|---|---|
 | 31 | A non-adjacent attack with a ready site is a landing; a ready site is the lowest-id own task force holding a site on the destination, established on an earlier turn, its zone still touching the destination | chosen; the earlier turn is the **manual's** (1943) |
-| 32 | Troops embark from any coast of their province, by any sea path of any length | chosen |
+| 32 | Troops embark from their own province; a friendly-site landing order requires no coast at order time (only the `TCountry+0x900` weight budget); an enemy-beachhead assault additionally needs the province's own coast to hold a flagged (`+0x1C` bit 2) zone passing `0x00513CA0` plus site capacity; no sea-path or distance check exists | **executable-backed** (`0x004A3F30`/`0x004A5080`/`0x00518A20`/`0x00518AA0`, see *Verified embarkation gate* in `definitive-original-data.md`); the modern `NotCoastal`/`NoSeaPath` refusals of rule 35 have no counterpart on the friendly path |
 | 33 | Capacity = Σ count × armaments in each hull's build bill, per site per turn, spent cumulatively; a landing that does not fit is refused whole | **chosen placeholder**; the cap by armaments is `game-systems.md:272-274` |
 | 34 | Regiments drown one at a time, drawn uniformly at random (each weighted by its own armaments quantity), until the survivors fit the remaining Σ armaments cost of live hulls at the site; candidate set = own regiments bound for the site from a non-adjacent province | **recovered** (`0x004A6EF0`, see *Verified drowning* in `definitive-original-data.md`); replaces the chosen placeholder's roster-end order and beaten/sunk all-drown branch |
 | 35 | The refusal order: adjacent → 6b, then `NotAdjacent`, `NotCoastal`, `NoSeaPath`, `AlreadyOwn`, `NotAtWar`, `NotEnoughLandingCapacity` | chosen |
