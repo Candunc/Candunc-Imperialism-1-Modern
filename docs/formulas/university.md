@@ -101,8 +101,9 @@ three positions are **not individually corroborated**, so the $2,000-vs-$5,000 s
 among them carries one assumption. The manual says the Developer is not for sale, and
 its record nonetheless exists — the gate is the dialog's, not the price table's.
 
-**Importer consequence** (not applied in this MR): `LegacyWorldConverter.CreateUniversityPrice`
-should charge per-type cash instead of the flat $1,000 — Miner $1,500, Prospector $500,
+**Importer consequence** (applied by the stacked code MR, branch
+`dev/university-per-type-cash`): `LegacyWorldConverter.CreateUniversityPrice`
+charges per-type cash instead of the flat $1,000 — Miner $1,500, Prospector $500,
 Farmer/Forester/Rancher $1,000, Engineer $2,000, and Driller $5,000 (indices 2/3/5 equal,
 so the only rows that change today are Miner, Prospector, Engineer and Driller). The
 2 paper and 1 expert are now evidenced, not chosen.

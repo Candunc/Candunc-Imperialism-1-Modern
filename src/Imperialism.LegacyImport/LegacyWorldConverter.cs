@@ -3053,10 +3053,21 @@ public static class LegacyWorldConverter
     /// "All civilians, with the exception of the Developer, are constructed using an
     /// expert worker, paper, and cash" (manual lines 1167–1169), and "each unit
     /// constructed costs you an expert worker from your industry" (2699–2703). <b>The
-    /// expert is the manual's. The two paper and the $1,000 are guesses</b>: the manual
-    /// names both without a quantity, and they are deliberately <em>not</em> read from
-    /// the nine-record candidate block at <c>0x00695C50</c> in
-    /// <c>docs/disasm/definitive-original-data.md</c>, whose reader is untraced.
+    /// price is recovered, not guessed.</b> The nine-record block at
+    /// <c>0x00695C50</c> <em>is</em> the University price table: its selector
+    /// (<c>TCity</c> ctor <c>0x004B2570</c>, load-time loop <c>0x004B2A27</c>) and its
+    /// consumers (<c>0x004B7080</c> availability, <c>0x004B7210</c> deduct,
+    /// <c>0x004B73B0</c> completion) are traced end to end in
+    /// <c>docs/formulas/university.md</c>, "The price is recovered". Every record
+    /// charges 2 paper and 1 expert; only the cash differs, per civilian type —
+    /// replacing the earlier flat $1,000 guess (the old <c>UniversityCashGuess</c>).
+    /// <para>
+    /// One assumption remains: table indices 6/7/8 are Fisherman, Developer and
+    /// Driller in the manual's roster order, and those three positions are not
+    /// individually corroborated, so the Driller's $5,000 carries that ordering.
+    /// Indices 0–5 are corroborated by the shipped scenarios' <c>civi</c> numbering
+    /// and the completion method's <c>key == 4</c> Engineer branch.
+    /// </para>
     /// <para>
     /// Three types are opened by technology (2705–2709): Feed Grasses permits the
     /// Rancher, Iron Railroad Bridges the Forester, Oil Drilling the Driller. Resolved
@@ -3067,8 +3078,8 @@ public static class LegacyWorldConverter
     private static CivilianPurchaseContent CreateUniversityPrice(string civilianName) => new()
     {
         ExpertWorkers = 1,
-        Commodities = [Quantity("paper", UniversityPaperGuess)],
-        Cash = UniversityCashGuess,
+        Commodities = [Quantity("paper", UniversityPaperCost)],
+        Cash = UniversityCash(civilianName),
         RequiredTechnology = civilianName switch
         {
             "rancher" => TechnologyKey(FeedGrasses),
@@ -3080,11 +3091,27 @@ public static class LegacyWorldConverter
         },
     };
 
-    /// <summary>Paper per civilian. <b>A guess</b>; see <see cref="CreateUniversityPrice"/>.</summary>
-    private const long UniversityPaperGuess = 2;
+    /// <summary>
+    /// The per-type cash of the <c>0x00695C50</c> table, in the importer's type names.
+    /// Farmer, Forester and Rancher share $1,000 (table indices 2, 3 and 5), so the
+    /// rows that differ from the old flat guess are Miner, Prospector, Engineer and
+    /// Driller. The table's other two records — Fisherman $1,000 (index 6) and
+    /// Developer $2,000 (index 7) — are not carried: the importer declares neither.
+    /// </summary>
+    private static long UniversityCash(string civilianName) => civilianName switch
+    {
+        "miner" => 1_500,
+        "prospector" => 500,
+        "farmer" or "forester" or "rancher" => 1_000,
+        "engineer" => 2_000,
+        "driller" => 5_000,
+        _ => throw new InvalidOperationException(
+            $"Civilian type {civilianName} has no University price; add one deliberately."),
+    };
 
-    /// <summary>Cash per civilian. <b>A guess</b>; see <see cref="CreateUniversityPrice"/>.</summary>
-    private const long UniversityCashGuess = 1_000;
+    /// <summary>Paper per civilian. <b>Recovered</b> (all nine records charge 2);
+    /// see <see cref="CreateUniversityPrice"/>.</summary>
+    private const long UniversityPaperCost = 2;
 
     private static WorkerTrainingContent[] CreateStandardWorkerTraining() =>
     [
