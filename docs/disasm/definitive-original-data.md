@@ -106,7 +106,7 @@ The army manager has contiguous 30-entry tables indexed by army type:
 | firepower | `0x0064C6A0` | float32 / `stored_value / 10` | `0x004A7F28` | verified |
 | range | `0x0064C790` | uint32 / `stored_value` | `0x004A7F33` | verified |
 | unknown_combat_factor | `0x0064C718` | float32 / `stored_value` | `0x004A818A` | candidate |
-| behavior_flags | `0x0064C808` | uint8 / `stored_value != 0` | `0x004A38F6` | candidate |
+| behavior_flags | `0x0064C808` | uint8 / `stored_value != 0` | `0x004A38F6` / `0x004A81C0` | verified |
 | score_additive | `0x00695578` | uint32 / `stored_value` | `0x004A7F99` | candidate |
 | unit_value_candidate | `0x006955F0` | uint32[30] / `stored_value` | `0x004A5AA0 / 0x004E3111` | candidate |
 
@@ -329,10 +329,70 @@ array based at `0x0064C95C` and reading `0x00408C4C, 0x00406212, 0x00403274,
 scan finds `0x00406744` exactly once in the image, at file offset `0x24BD6C` =
 VA `0x0064C96C` (verified against live `read_memory`, 2026-11-29; an
 intermediate revision of this section misprinted the array base as
-`0x0064C66C`, which is a u16 table and holds no pointers). The array's row
-meaning is still open. The point-pool and bonus arguments are attributed by the next
-section; the "battle-type index" is the round counter, and the six halved
-type ids are the six artillery units.
+`0x0064C66C`, which is a u16 table and holds no pointers). The array is now
+fully attributed: `0x0064C95C` is not a standalone handler table but slots
+`+0x34`–`+0x50` of the **army-manager vftable based at `0x0064C928`**, whose
+single instance is the global `DAT_006A3338`. The object is `0x3A8` bytes:
+startup init at `0x0057C5BD` calls `operator new(0x3A8)` (`0x00606F73`),
+constructs through thunk `0x00408116` → `0x004A1870` (`mov EAX,ECX;
+mov [EAX],0x64c928` at `0x004A1872`; then `word [EAX+0x31C] = 0xFFFF`,
+`[EAX+4] = 0`) and stores the result to
+`DAT_006A3338` at `0x0057C5F8`; the allocating factory `0x004A1810` repeats
+the same new + vftable store (`0x004A1823`) — those stores are the only two
+places in the image that hold the vftable address. The class is Ambit's
+`CArmyMgr`: the slot `+0x34` handler asserts with `D:\Ambit\Cross\UArmyMgr.cpp`
+(string `0x0069573C`, line `0x39B`) at `0x004A2546`. Every slot entry is an
+`E9` thunk island in the `0x0040xxxx` island range; resolved from raw bytes:
+
+| slot | thunk | target | attribution |
+|---|---|---|---|
+| `+0x00` | `0x00408DFF` | `0x004A1850` | destructor (deleting) |
+| `+0x04` | `0x0040866B` | `0x004A18A0` | destructor (vector) |
+| `+0x08` | — | `0x00485E90` | shared base stub |
+| `+0x0C`/`+0x10` | — | `0x00412BF0`/`0x00412C10` | shared base stubs |
+| `+0x14` | — | `0x004A1DD0` | manager method |
+| `+0x18` | — | `0x004A1B80` | manager method (dispatches `[v+0x2C]`) |
+| `+0x1C` | — | `0x004A1A00` | save-side cleanup (reads `DAT_006A3338`) |
+| `+0x20`/`+0x24` | — | `0x004798D0`/`0x00415CE0` | shared base stubs |
+| `+0x28` | — | `0x004A1E40` | turn-boundary wrapper: if `DAT_006A20F8->+0x44 == 2` calls `[+0x34]` then the game-state `[v+0x44]` (`0x004A1E65`); else `[+0x2C]`, sets `mgr+0x10 = 1`, `[+0x30]` |
+| `+0x2C` | — | `0x004A1F80` | post-battle heal/aftermath |
+| `+0x30` | — | `0x004A2390` | battle-record releaser (frees `mgr+0x39C/+0x3A0/+0x3A4` through slot `+0x1C` of each) |
+| `+0x34` | `0x00408C4C` | `0x004A2500` | per-country dead/orphan unit sweep: walks the country array `0x6A4310..0x6A436C`, iterates each country's unit list (data field `+0x44`), frees units via unit-vtable `+0x2C/+0x30/+0x1C` |
+| `+0x38` | `0x00406212` | `0x004A3200` | **unit-arrival handler**: builds the arriving-army list (units with `unit+0xC == province`) and the province garrison list (`DAT_006A43D4->0x10 + prov*0xA8 + 0x98` chain), gates on diplomacy (`DAT_006A43D0` vtable `+0x48`), and on real conflict calls the battle kickoff |
+| `+0x3C` | `0x00403274` | `0x004A35E0` | manager method |
+| `+0x40` | `0x00403D82` | `0x004A37B0` | places an army list's units into a province |
+| `+0x44` | `0x00406744` | `0x004A3830` | **land-battle round loop** (this section) |
+| `+0x48` | `0x00405808` | `0x004A3BC0` | post-battle handler (dispatched right after `+0x34` by `0x004A1EB0`) |
+| `+0x4C` | `0x004043E0` | `0x004A3D90` | manager method |
+| `+0x50` | `0x00401429` | `0x004A3E50` | manager method |
+
+Who reads the array: no code takes a pointer into `0x0064C928..0x0064C97C`
+(a dword scan over all of `.text` finds no immediate in that range), so every
+dispatch is `mov reg,[obj]; call [reg+slot]` against the singleton instance.
+Verified dispatches: slot `+0x28` is called by the end-turn pipeline at
+`0x0057E041` (`mov ecx, [0x006A3338]; mov edx, [ECX]; call [EDX+0x28]`);
+slots `+0x34` and `+0x48` are called by the end-of-battle helper `0x004A1EB0`
+at `0x004A1EFA`/`0x004A1EFF`, which first frees the three battle fields
+`mgr+0x39C`/`+0x3A0`/`+0x3A4` — but that helper's own thunk `0x004073DD` is
+referenced nowhere in the image and the helper has no `E8` caller either. For
+slots `+0x38` and `+0x44` no dispatch site exists in this image: each of the
+eight thunks occurs exactly once (its vftable slot), and `0x004A3200`/
+`0x004A3830`/`0x004A5B10` have zero direct references. The negative result was
+established by enumerating every `call [reg+0x44]` encoding (disp8 and disp32,
+all seven base registers — ~170 sites, each receiver-resolvable one excluded:
+the game-state singleton `DAT_006A20F8` vtable, diplomacy `DAT_006A43D0`, the
+per-country objects of the `0x6A4310` array, whose vftable is a different,
+larger class with slots up to `+0x288`, and the battle-side-record class
+`0x006695F0`), every `call [base+idx*4+disp]` SIB form with disp `0x34`/`0x44`
+(none exist), and hoisted `mov reg,[reg+0x44]; call reg` pairs inside all 51
+functions that reference `DAT_006A3338` (none). The battle chain is static
+through its last link: end-turn pipeline → `+0x28` wrapper → `+0x38`
+unit-arrival → kickoff `0x004A5B10` (thunk `0x00402C89`, sole call site
+`0x004A3464`), which stores the attacker list to `mgr+0x39C` (`0x004A5BB6`),
+the defender list to `mgr+0x3A0` (`0x004A5BBC`) and the battle record to
+`mgr+0x3A4` (`0x004A5BC2`). The point-pool and bonus arguments are attributed
+by the next section; the "battle-type index" is the round counter, and the
+six halved type ids are the six artillery units.
 
 ### Verified per-round volley sequence (`0x004A7E70`): there is no target selection
 
@@ -431,9 +491,27 @@ neither behaves as its read sites suggest:
   guns, engineers and saboteurs take 70 % of their computed losses in round 0,
   80 % in round 1 and 90 % from round 2 on; the first army and all cavalry,
   armoured and general units take full losses in every round. Together with
-  the tie rule this favours `param_2` twice, which fits `param_2` being the
-  defender — but the dispatch array at `0x0064C95C` has not yet confirmed the
-  role assignment, so attacker/defender remains candidate.
+  the tie rule this favours `param_2` twice, which now resolves in favour of a
+  verified role assignment: **`param_1` is the attacker (the arriving army),
+  `param_2` the defender (the province garrison)**. Raw evidence: the
+  unit-arrival handler (army-manager vftable slot `+0x38`) ends at `0x004A345F`
+  with `push EBP` (province id), `push ESI` (the garrison list, walked from the
+  province record's garrison chain), `push EDI` (the arriving-army list, built
+  from units whose `unit+0xC` equals the province), `mov ECX,EBX` (manager),
+  `call 0x00402C89` → battle kickoff `0x004A5B10(param_attacker, param_defender,
+  param_prov)`; the register→argument mapping is confirmed twice more by the
+  sibling merge/unopposed calls at `0x004A3419` and `0x004A3477`, which pass the
+  same `(EDI, ESI)` pair to `FUN_004A2900`. The kickoff stores attacker →
+  `mgr+0x39C`, defender → `mgr+0x3A0` (in that order) and hands the pair to
+  battle-record init `0x005A4790` in the same order: at `0x005A4866–0x005A4868`
+  the pushes are `push EDI` (defender side record), `push EBP` (attacker side
+  record), `mov ECX,ESI` (battle record), i.e. `0x0059F890(battle, attackerRec,
+  defenderRec)`; the attacker side record is constructed with side byte 1 and
+  the defender's with 0, and `0x0059F890` stores attacker → `battle+0x14`,
+  defender → `battle+0x18`. Army 1 is therefore the arriving army. The dispatch
+  site that finally invokes slot `+0x44` is absent from this image (see the
+  vftable section above), so the pairing rests on the kickoff storage order —
+  which is attacker-first at every one of the five verified write points.
 
 ## Verified original map geometry
 
