@@ -902,14 +902,214 @@ side 1 = `param_2`, snapshotting each fleet's ship list) and the record commit
 `0x004A6E80` — the naval battle produces the same kind of battle-report entry as
 the land battle.
 
-The two other callers (`0x00555420`, `0x00555D10`) show the same resolver is reused
-outside the turn-pair scan; attributing those two contexts is open. Inside
-`0x00557F10`, the pre-battle participation pass writes a per-ship node byte at
-`node+0x0C` to 0 when `hull < hull_scale` (naval field 3 — in practice vacuously
-true, hull points tick by 1–2 per hit while field 3 is 600–2800) **or** when
-`pct ≤ prng() % 100`, else 1; combined with the accumulator that divides
-`(x*100 + hull)` by field 2, this is the engage/disengage roll — its exact effect
-on whether `0x0055A780` is called at all is the next thing to pin.
+The two other callers (`0x00555420`, `0x00555D10`) are attributed in the next
+section: `0x00555D10` is the live battle start from the turn processor (four
+sites) and `0x00555420` is dead in this build.
+
+## Verified naval interception end: engage marks, the captured/sunk/turned-back split, transport, XP and money fates (`0x00557F10`, `0x00558960`)
+
+All addresses below were re-validated against raw `.text` bytes
+(`VA = file offset + 0x400C00`). Two attribution corrections against the
+section above: the resolver call site `0x0055842C` lies **inside `0x00557F10`**
+(body `0x00557F10`–`0x0055867C`), not inside the turn-pair scan `0x00558960` —
+`0x00558960` reaches it via thunk `0x004045D9`; and the resolver's complete
+static caller set (E8 rel32 through the jump-thunk island `0x00401000`–
+`0x0040B000`) is exactly `0x0055566F` (inside `0x00555420`), `0x00555D90`
+(inside `0x00555D10`) and `0x0055842C` (inside `0x00557F10`), all through thunk
+`0x00407C34`. Decision `0x00557F10` has exactly one call site, `0x00558A75`
+(inside `0x00558960`). `0x00555420` (thunk `0x00402405`) is **dead code**: no
+E8/E9 site in `.text` targets it or its thunk, and no absolute dword reference
+to either address exists. `0x00555D10` (thunk `0x0040933B`) has four call sites,
+`0x00557949`, `0x00557A08`, `0x00557AE5`, `0x00557C37` — all inside
+`0x005578A0`, each a battle start reached after the pair passes the two gates
+below (`0x00555720` then `0x00555920`); its body requires both fleets non-empty,
+suppression when scenario word `[DAT_006a20f8+0x4A]` is nonzero and either
+fleet's `TF+0x1C` equals the capital zone (`0x00581260()`), then calls the
+resolver at `0x00555D90` and stores 0 through `param_3`.
+
+### Task-force record (fields used by the whole chain)
+
+State `TF+0x08` (1 = convoy transport, 3/4 = patrol pair, 5 = landing-site,
+6 = blockade, 7 = mission fleet, 8 = repair queue), destination `TF+0x0C`,
+zone object `TF+0x18`, zone id `TF+0x1C`, strength/leader accumulator
+`TF+0x14`, ship list head
+`TF+0x10` (node: `[0]` ship ptr, `[1]` next, `+0x0C` mark byte), per-type
+transport counters words `TF+0x1E + 2·idx` (idx via `[0x00698120+0x24·type]`),
+engaged latch `TF+0x26`, list link `TF+0x2C`, mission class `TF+0x04`.
+Hostility test: diplomat object `DAT_006a43d0` vftbl `+0x48(a, b)`.
+Naval table row base `0x00698108`, stride `0x24`; `+0x0C` (`0x00698114`) =
+maximum hull; `+0x1B` = sea-field value (the "range" used by the chance
+rolls); `+0x30` = ship XP (`ship+0x30` is the same field in the ship object).
+
+### Battle-start gates in `0x005578A0`
+
+- Engage gate `0x00555720(a, b)`: auto-engage when either side is state 6 or
+  `b` is state 5. Otherwise `rng()%100 < (10·mean(sea-field of a's marked
+  ships) + 50 − 10·mean(sea-field of b's marked ships))`, plus
+  `nA + nB − 10` when `nA + nB > 10` (marked = ship-list node byte `+0x0C`).
+- Withdraw gate `0x00555920(a, b)`: sums per-ship strength via `0x00550AA0`.
+  With `MoodClass = {200, 100, 50}` (raw initialisers `0x00555937`–
+  `0x00555951`) indexed by fleet class `TF+0x04`: if `Σstr(a)·100 <
+  MoodClass[a]·Σstr(b)`, side `a` is weak; it then withdraws when
+  `rng()%100 < (minSeaField(a marked, 0 if none)+5)·10 − 0x00554AD0()`,
+  setting the latch `TF+0x26 = 1` and skipping battle (a weak `b` that is
+  itself strong against `a` returns "no battle" directly). The mirror branch
+  (when `a` is strong) tests `b`: `rng()%100 < (0x00554A80()+5)·10 −
+  0x00554AD0()`, latching `b+0x26 = 1`.
+- The five attacking passes: (1) primary state 3/4 vs state 6, same zone,
+  hostile on the zone words, from `0x005578E4`; (2) **state-6 blockaders
+  attack state-1 convoys** whose zone or destination equals the blockader's
+  destination (`0x00557920`–`0x0055796B`) — this answers the §7 row: yes, the
+  blockade is the one to start the battle; (3) every state-1 convoy with latch
+  0 runs finaliser `0x00556100` (`0x00557A55`); (4) primary state 3/4 vs any
+  TF with state ≠ 6 in the same province, hostile (`0x00557AE5`); (5) state-1
+  vs state-5 pairs with the engage roll inlined (`0x00557C37`); then state
+  5/8 TFs run finaliser `0x00556100` (`0x00557C96`). Each battle start is
+  followed by the scan breaking when the TF's latch `TF+0x26` is set.
+
+### Engage marking in `0x00557F10` (navy rule 24)
+
+- Prologue `0x00557F54`–`0x00557F88`: `pct = 100·cargo / (power[c]+0xA4 −
+  power[c]+0xA2)` (span via `MOVSX`/`SUB`, ×100 via `LEA×5/LEA×5/SHL 2` at
+  `0x00557F7C`–`0x00557F82`, `IDIV` at `0x00557F86`), `pct = 0` when the span
+  is zero. `cargo` is the deal quantity from the engagement record.
+- Mission fleet `0x00557F8A`–`0x00557FB9`: the first TF with
+  `TF+0x1C == carrier country` and `TF+0x08 == 7`.
+- Mark loop `0x00557FC2`–`0x00558005`: per ship node,
+  `node+0x0C = 1` iff `ship+0x1C (hull) >= [0x00698114 + type·0x24]` (max
+  hull, `SETL`-tested negated at `0x00557FD9`) **and** `rng()%100 < pct`
+  (`IDIV 0x64` at `0x00557FEB`, compare at `0x00557FF0`); damaged ships are
+  marked 0 without a roll. So **damaged ships never engage** — the card-body
+  phrasing "damaged ships always fight" is inverted.
+- The turn-disposition pass `0x00557560` writes the *same* node byte as a
+  damaged flag (`node+0x0C = hull < maxHull`, `0x005575DE`/`0x005575E1`)
+  when it queues state 8; the two writers share the field with different
+  meanings across the turn.
+
+### Interception chance and the outcome split (navy rules 22, 25)
+
+Candidate interceptors (scan `0x0055801F`–`0x00558247`): state-6 blockaders
+targeting the port (`TF+0x0C == port`) or state-3 patrols in the engagement
+zone, hostile to the carrier's country or to the zone owner. The chance test
+`0x00558076`–`0x005580C1`: interception succeeds when
+
+```
+rng()%100 < nInterceptingShips + nMarkedConvoyShips + 40
+          − (attacker.state != 6 ? 30 : 0)          (0x005580AD; patrol base 10, blockade base 40)
+          + 10·meanSeaField(ships marked to sortie) − 0x004B4290()
+          + cargo / meanCargoCapacity()              (0x004B4310 = pool total / pool count)
+```
+
+replacing rule 22's flat 25 %/50 %. If a marked convoy ship exists, the two
+fleets fight (see the strength veto below); if the convoy fleet is absent,
+carries no transports (counters `TF+0x1E..0x24` zero) or has **no** marked
+ship, the interception resolves **without combat** (`LAB_005585BF`):
+
+- record word 0 ← interceptor country, flags `+0x04 &= ~3`, record `+0x08` ←
+  interceptor fleet (`0x005585F0`–`0x00558606`);
+- only when the diplomat vftbl `+0x48` says the convoy country and the
+  interceptor country are at war (`0x0055861E`–`0x00558623`):
+  `r = rng()%100`; `n = shipCount(interceptor) + 10`;
+  `r < n` → flags `|= 2` (captured, `0x00558656`);
+  else `r < 2n` → flags `|= 1` (sunk, `0x0055866E`);
+  else neither (turned back).
+- When both sides are hostile **and** the convoy committed, the resolver
+  `0x0055A780` is called at `0x0055842C` **without setting any flag**: losses
+  are then decided ship-by-ship inside the resolver (MR !8: hull decrement
+  `0x0055AEFD`, sink test `0x0055B061`, destructor vftbl `+0x1C`, relink
+  `0x005526E0`, fleet refresh `0x00553E30`, latch at `0x0055B0A5`); before
+  that, a strength veto skips battle when `Σstr(attacker)·100 <
+  MoodClass[interceptor TF+0x04]·Σstr(convoy)` (`0x00558395`); a non-belligerent
+  interceptor instead captures without combat when
+  `3·Σstr(convoy) < Σstr(interceptor)` (`0x0055830E`–`0x00558360`, strength
+  `(gun + 5 + 10·level)/10` per ship plus `0x00550980` leader bonus).
+- So rule 25's uniform `rng mod 3` is wrong: capture and sink each have
+  probability `(n+10)/100` with `n` the interceptor's ship count, turned-back
+  gets the rest; both rolls happen only between belligerents, and a combat
+  outcome writes no flag at all.
+
+### Report tail of `0x00558960`: transports, XP, money (navy rules 26, 27)
+
+Engagement records live on the per-country list `power[c]+0x894`
+(`DAT_006a4370` stride 4, c = 0..6), 17 slots (loop bound `slot < 0x11` at
+`0x00558AB6`), count via vftbl `+0x1B4`, element read via vftbl `+0x1BC`
+yielding {slot index, cargo quantity, other country, price}. The two passes
+`0x00558960(1)` / `(2)` (`0x00557A16`/`0x00557A21`) run this tail per
+record; the pass/flag gate `bVar14` (`0x0055934A`–`0x00559366`) selects which
+side's copy pays.
+
+- **Transport loss**: when the record carries a capture/sunk flag,
+  allocation `0x004B4390(cargo, counts)` (the same allocator as the §8
+  capacity row, MR !12) draws per-type transport counts from the convoy
+  owner's pool `power[owner]+0x894 → +0x5C+2·type` (`0x00559236`–
+  `0x00559268`). The pool loses the drawn ships; when captured (flag bit 1)
+  the same allocation is **added to the winner's pool**
+  (`power[record word 0] → +0x5C+2·type`, `0x005593C5`–`0x0055940F`) and the
+  trade ledger `power[c]+0x198+2·slot` is debited (`0x0055926D` gate,
+  `0x004DDCF0` call at `0x00559287`) and credited on the winner's ledger
+  (gate `[ESP+0x12]`, `0x004DDCF0` at `0x0055957D`). A sunk (not captured)
+  allocation is never added back. This replaces rule 27: no specific hull
+  "goes to the bottom" — the per-type pool count decrements.
+- **XP**: `base = 3·alloc + cargo`; leader record `**(*(interceptorTF+0x14))
+  +0x20` gains `+0x10 += base` clamped 499; every interceptor ship gains
+  `ship+0x30 += 3·base / shipCount` clamped 499 (`0x00559440`–`0x00559466`).
+- **Money** (gate `[ESP+0x13]` at `0x005594CF`): the treasury mutator vftbl
+  `+0x38` (`FUN_004D7AE0`, see the dispatch map in MR !14) debits
+  `cargo·price` from the convoy-side country and credits `cargo·price` to the
+  record-word-0 country (`0x005594D3`–`0x0055950D`); then both
+  `power[winner]+0x844` and `power[payer]+0x840` decrement by `cargo·price`
+  (guarded country < 7). These are the first located writers of the
+  `+0x840/+0x844` pair left open in MR !12. The deal settles at full
+  `cargo·price` regardless of the outcome split — a capture transfers cargo
+  but does not refund the money (so rule 26's "money stands" holds, by this
+  mechanism).
+- **Notification tail**: power-object vftbl `+0x1C0` fires codes
+  `0xFFFE1DBF`/`0xFFFE1DC0` (loser side) and `0xFFFE1DBD` (winner side),
+  `0x00559607`–`0x00559689`.
+- **Report/message records** (44-byte blocks committed through `0x004A6E80`):
+  header row tag dword `0x72757074` ("tpur" in LE byte order) at record
+  `+0x28`; per-type transport rows tag `0x6d657263`, word 0 = type, word
+  `+0x02` = captured bit; a per-ship row tag `0x6974656d` ("item", captured
+  and second copy only) carries {slot, alloc}; winner-ship rows tag
+  `0x6e617679` ("navy"), word 0 = type, `+0x02` = hull, `+0x04..` = name
+  (≤ 0x20 bytes, via `0x005E7980`/`0x0040E250`), word `+0x24` = ship XP/100.
+  Messages are emitted through the diplomat vftbl `+0x7c`/`+0x84` with **id
+  `0x273C` only** from this function, kinds 0 (header, `0x0055805D`),
+  `2 − capturedBit` (1 = captured, 2 = sunk, `0x005583B5`), 3 (captured
+  extra line, `0x005584C3`). Ids `0x2716`/`0x271A` are emitted by the finaliser
+  `0x00556100` body (`0x0055676D`, `0x00556774`), not by `0x00558960`.
+
+### Repairs and disposition (`0x00556100`, `0x00557560`) — the end-of-battle ship fate
+
+- State-8 (repair-queue) has exactly one writer, `0x005575F1`
+  (`c7 46 08 08 00 00 00`, `mov dword [TF+0x8], 8`), inside turn-disposition
+  `0x00557560` (single caller `0x00557816`), gated by the fleet predicate
+  vftbl `+0x38` over the zone object at `TF+0x18`.
+- `0x00556100` (finaliser, run for state-1 and state-5/8 TFs with latch 0):
+  its state-8 branch repairs **every ship**: `hull += maxHull >> 2`
+  clamped to `maxHull` (maxHull = `[LAB_00698114 + type·0x24]`), then sets
+  the one-shot latch `TF+0x26 = 1`. **Yes — survivors repair through the
+  state-8 path**, a quarter of full hull per pass while in state 8.
+  Its state-1 branch stamps `ship+0x08 = TF+0x0C` (destination) onto every
+  ship; its state-5 branch sets bit `country` in `[TF+0x0C]+0xA1`
+  (landing-site presence) and optionally fires the UI event `0x0054ABF0`.
+- After the state-8 mark, `0x00557560` decides the TF's next state by the same
+  zone predicate: true → `TF+0x08 = 7` (mission fleet) with recount
+  `0x00550670`/`0x00550D10` and relink `0x00557080` (+ `0x005642E0`);
+  false → `TF+0x08 = 4`, `TF+0x14 = 0`, and every ship node whose mark byte
+  `node+0x0C == 0` (damaged) is **removed from the fleet**: ship destructor
+  `0x00551220`, per-type counter decrement `DEC word [TF+0x1E + 2·idx]`, node
+  unlink (`0x00407FD6` thunk), then `TF+0x14` recount at `0x005576C6`. So a
+  fleet that fails the zone predicate on its way home **discards its damaged
+  ships** rather than repairing them; a fleet that passes queues state-8
+  repair and keeps them.
+- State-6 duration (rule 12 persistence): no per-turn timer field exists on
+  the TF; state 6 is left only by this disposition (7 or 4) or by a new
+  order; nothing in the naval pass clears a blockade after a battle.
+
+Still open: the semantic of the fleet/zone predicate vftbl `+0x38` (what the
+disposition actually asks), and the names of the fleet stat getters
+`0x00554AD0` / `0x00554A80`.
 
 ## Verified post-capture control synchronisation and elimination
 
