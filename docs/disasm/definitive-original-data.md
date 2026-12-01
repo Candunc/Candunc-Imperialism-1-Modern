@@ -1298,3 +1298,80 @@ bit 2 as authored (only its use sites are traced); message `0x2745`'s text (its 
 not in `STR#ENU.GOB`; the refusal semantics come from the argument slots); whether the `+0x1C`
 bit-5 flag the classifier branches on is the "site established" stamp of MR !4's state machine
 (consistent with, but not proven identical to, `0x00556100`'s writes).
+## Verified: there is no site-age gate on landings
+
+**The question (wanted-values §8 row 1, remainder of MR !4).** MR !4 settled *what* naval action
+16 targets: the selected cell's own province record (`0x00563360` — a five-instruction lookup of
+the short at cell-record `+0x14`, scaled by `0xA8` onto `*(map+0x10)`, sentinel `-1`). Left open
+was whether that getter's four callers (`0x00559CCE`, `0x00559F04`, `0x0055A203`, `0x0055A385`)
+or any other part of the landing path gates on the **age** of the site — manual 1943's "you
+cannot move land forces on the turn the landing site is established". **Answer: no. The original
+stores no establishment time on anything, and nothing compares anything against time on the
+landing path.**
+
+**The `+0xA1` census is closed.** The stamp byte of the province record (stride `0xA8`, base
+`*(0x006A43D4)+0x10`) is referenced at exactly eight sites, which enumerate its whole life:
+
+| Site | Direction | What it does |
+|---|---|---|
+| `0x005561A3`/`0x005561AB` | set | `0x00556100` state-5 branch: ORs `1 << (taskforce+0x1C & 0x1F)` into the landing target's record; guarded by the one-shot latch byte task-force `+0x26` |
+| `0x005577CE`/`0x005577D6` | clear | `0x005577B0` opening sweep: `0` to `0xFC00` stride `0xA8` — **all 384 province records** — zeroing `+0xA1` (with a `0x0054ABF0` notification per set record when the mode word at game `+0x44` is 1) |
+| `0x004A4E80` | read | army beachhead click classifier: tests `1 << (own_country & 0x1F)` at the destination at order-issue time (*Verified embarkation gate*) |
+| `0x0053F780` | read | AI/order-object probe: province indexed by the object's word `+0x30`, bit `1 << [obj+4]`; if set, calls thunk `0x004028C9` |
+| `0x00548295`, `0x0054AF69` | copy | save/load codec: copied to/from the record stream with `+0xA0`/`+0xA2`/`+0xA3` (load variant from source offset `+0xC1`) — persisted in saves, runtime-transient in play (MR !14's scratch-in-saves observation) |
+
+The wipe sweep `0x005577B0` runs exactly once per game turn: its single call site is
+`0x0057F365` in the naval phase routine `0x0057F280` (`ecx = 0x006A43E4`, argument 1), reached
+unless the mode word at game `+0x44` is 2. So a country's stamp bit exists only **between** the
+naval resolution that set it and the next naval pass that wipes it; a task force staying in
+state 5 re-ORs it every turn (guarded by the latch byte, which the same pass clears at
+`0x00557829` before dispatching resolution through `0x00557870`). Naval rule 29's "restamp" is
+simply this branch re-running — no separate mechanism, no timestamp.
+
+**Nothing on the site could hold an age.** The province-record tail after the coast fields is
+`+0x98`/`+0x9C` (embedded lists constructed at `0x0055DFBE`/`0x0055DFC9`), `+0xA0` (0/1 landing
+byte: zeroed at `0x0055DFE5`, set by the `0x00560BA0` chain setter, copied in by the load
+codec), `+0xA1` (the stamp above), `+0xA2`/`+0xA3` (save codec only). The task-force record has
+no turn field either: `+0x08` state, `+0x0C`/`+0x18` target, `+0x10` ship chain, `+0x14`/`+0x20`
+target indices, `+0x1C` country, `+0x1E`–`+0x24` demand words, `+0x26` latch,
+`+0x28`/`+0x2C`/`+0x30` target vectors.
+
+**And there is no time read to gate with.** All four `0x00563360` callers — `0x00559CCE` and
+`0x00559F04` sit in the two click-validity checkers (entries `0x00559BD0`/`0x00559E00`, which
+return a message id through table `0x0065C2F0`, 0 = accept, 1008–1016 = refusal strings),
+`0x0055A203` and `0x0055A385` in the issue dispatcher `0x0055A160` — were scanned in full, as
+were their direct callees. The only time-shaped accessor in the graph is thunk `0x00403B16` →
+`0x00581260`, whose body is `movw 0x2e(%ecx),%ax; retl`: the **current player country** at game
+`+0x2E`, not a turn counter. It fires only from `0x00554300`, `0x005642E0` and `0x0054ABF0`,
+and its value is only ever used as a country: `0x005642E0` compares it against the task force's
+`+0x1C`; `0x00554300` forwards it to target vtable `+0x40`/`+0x44`, whose base path
+(`0x0048E710`) switches on pseudo-country ids 31/32/33. The land-conflict resolver `0x00558960`
+(943 instructions) never calls it.
+
+**The fresh-landing gates, complete and age-free.** The dispatcher's non-civi branch
+(`0x0055A203`) is: province = `0x00563360(cell)` (null ⇒ refuse); then `0x00554590(province)` —
+false when demand (Σ of `+0x1E`/`+0x20`/`+0x22`/`+0x24`) is 0 or when **any** hull in the
+task force's `+0x10` chain has its member flag `+0x0C` set (that flag is the refresh
+`0x00557560`'s `unit+0x1C <` naval-table-word test) — else it returns `byte[province+0xA0]`,
+the landing permission; then `0x00554460(province)` = the diplomacy manager query
+`0x006A43D0` vftbl `+0x48` on (task-force `+0x1C`, owner byte `province+0x00`): true ⇒ code 1 ⇒
+class 7 ⇒ silent return, false ⇒ code 16 ⇒ class 6 ⇒ the state-5 issue case at `0x0055A37E`.
+Code 1 also covers the `0x00554590` failure. No age term appears at any step.
+
+**What this means for the remake.** "Site ready" in the original is the **presence of the
+per-turn stamp bit** read at order-issue time. Since the bit is only ever written inside naval
+resolution and wiped at the start of each naval pass, a site established during turn N's naval
+pass cannot produce a friendly-beachhead dispatch until turn N+1's order phase — manual 1943's
+earlier-turn rule is emergent stamp timing, not a stored age. Modern's `LandingSince`
+(naval rule 29) therefore has no counterpart: `Landing` readiness is expressible as "an own task
+force is in state 5 at that site this turn", and re-ordering a landing at the same province does
+**not** reset any age, because no age exists to reset. The stamp is per country, so several
+countries' landings coexist on one site.
+
+**Limits of the claim.** The within-turn phase order (order phase vs army vs naval resolution,
+phase table `0x005421E0`) is not traced here; the emergent-1943 argument assumes order issuance
+happens before the naval pass of the same turn, which matches click-time issuance but is not
+proven from the table. The authored meaning of `province+0xA0` is known only from its use sites
+(read at `0x005545E9`, `0x00559D19`, `0x00559F4F`). The `0x0065C2F0` message ids 1008–1016 have
+not yet been looked up in `STR#ENU.GOB`. Which of the two codec sites (`0x00548295` from source
+`+0xC1` vs `0x0054AF60` from `−0x4`) is save and which is load was not separated.

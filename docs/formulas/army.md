@@ -375,6 +375,13 @@ border** the regiments' province is a landing when the country has a **ready sit
 **A ready site (chosen rule 31)** is a task force of the country holding a landing site on the
 destination, established on an **earlier** turn, whose present zone still touches the
 destination, checked live. If several are ready, the lowest task-force id carries.
+**Executable-backed half of rule 31:** what the original actually reads is the *presence* of a
+per-turn per-country stamp bit — `1 << (own_country & 0x1F)` at the destination province's
+`+0xA1`, tested by the click classifier `0x004A4E80` at order-issue time. The bit is written
+only inside naval resolution and wiped for every province at the start of each naval pass
+(`0x005577B0`); no field anywhere stores the establishment turn, so the "earlier turn" clause is
+emergent stamp timing, not a stored age — see *Verified: there is no site-age gate on landings*
+in `definitive-original-data.md`.
 
 **The checks (chosen rule 35)**, after 6a's common checks (so militia is still
 `CannotLeaveProvince`), in this order:
@@ -457,7 +464,7 @@ interception battle, is in `naval.md` under *Landing sites*.
 
 | # | Rule | Standing |
 |---|---|---|
-| 31 | A non-adjacent attack with a ready site is a landing; a ready site is the lowest-id own task force holding a site on the destination, established on an earlier turn, its zone still touching the destination | chosen; the earlier turn is the **manual's** (1943) |
+| 31 | A non-adjacent attack with a ready site is a landing; a ready site is the lowest-id own task force holding a site on the destination, established on an earlier turn, its zone still touching the destination | chosen; the earlier turn is the **manual's** (1943) and has **no field behind it in the original** — readiness is per-turn stamp presence at `province+0xA1` (see *Verified: there is no site-age gate on landings* in `definitive-original-data.md`) |
 | 32 | Troops embark from their own province; a friendly-site landing order requires no coast at order time (only the `TCountry+0x900` weight budget); an enemy-beachhead assault additionally needs the province's own coast to hold a flagged (`+0x1C` bit 2) zone passing `0x00513CA0` plus site capacity; no sea-path or distance check exists | **executable-backed** (`0x004A3F30`/`0x004A5080`/`0x00518A20`/`0x00518AA0`, see *Verified embarkation gate* in `definitive-original-data.md`); the modern `NotCoastal`/`NoSeaPath` refusals of rule 35 have no counterpart on the friendly path |
 | 33 | Capacity = Σ count × armaments in each hull's build bill, per site per turn, spent cumulatively; a landing that does not fit is refused whole | **chosen placeholder**; the cap by armaments is `game-systems.md:272-274` |
 | 34 | Regiments drown one at a time, drawn uniformly at random (each weighted by its own armaments quantity), until the survivors fit the remaining Σ armaments cost of live hulls at the site; candidate set = own regiments bound for the site from a non-adjacent province | **recovered** (`0x004A6EF0`, see *Verified drowning* in `definitive-original-data.md`); replaces the chosen placeholder's roster-end order and beaten/sunk all-drown branch |
