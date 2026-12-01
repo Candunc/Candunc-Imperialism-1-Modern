@@ -88,7 +88,7 @@ placeholder until the landing path is traced (`wanted-values.md` §8).
 | The loop shape: snapshot, half-health test, attacker first, 1-or-2 weight, mod 7, [70, 80, 90, 90] | **executable**, 6b's land loop (`army.md`), carried over by analogy — not traced for ships |
 | Firepower, range, armour and hull scale per class | **executable**, the verified naval table |
 | 11. A blockade names a country and acts on its capital | **chosen rule** |
-| 12. A blockade persists like a patrol until moved or re-ordered, and does not cut ports | **chosen rule** for persistence; **executable** for the ports (state 6) |
+| 12. A blockade persists like a patrol until moved or re-ordered, and does not cut ports | **recovered**: no per-turn timer exists on the task force; state 6 is left only by the disposition pass (`0x00557560`, state 7/4) or a new order; port effect stays executable (state 6) |
 | 13. The resolver's combination: health = hull scale, `shot = weight × multiplier × firepower × scale`, `damage = max(1, shot × (100 − armour) / 100)` | **chosen rule — a placeholder**; the original is recovered (*Verified naval battle resolution*) and replaces this wholesale: bands, no target draw, per-shot `round(0.5 + 0.01·(100−armour)·roll·ratio)` on a hull word |
 | 14. In the opening round only ships whose range matches or beats the enemy's longest fire | **chosen rule**, from "superior range is the most important statistic" (line 2113) |
 | 15. Twenty rounds without a decision is a defender win | **chosen rule** |
@@ -98,12 +98,12 @@ placeholder until the landing path is traced (`wanted-values.md` §8).
 | 19. Battles are pairwise in (zone, lower id, higher id) order, against live state, before land moves | **chosen rule** |
 | 20. A deal sails capital to capital, exposed only in the zones touching either capital | **chosen rule** |
 | 21. The carrier, not the buyer or seller as such, must be at war with the interceptor | **chosen rule** |
-| 22. 25% for a patrol, 50% for a blockade | **chosen rule — a placeholder** until `0x005578A0` |
+| 22. 25% for a patrol, 50% for a blockade | **replaced**: `rng()%100 < nInterceptors + nMarkedConvoyShips + 40 − (patrol ? 30 : 0) + 10·meanSeaField(markeds) − 0x004B4290() + cargo/meanPool()` — patrol base 10, blockade base 40, plus count/field/cargo terms (`0x00558076`–`0x005580C1`) |
 | 23. Deals in the order `Trade` settled them; interceptors in live task-force order, one try each, until one succeeds | **chosen rule** |
-| 24. Escorts are warships in no task force in a zone touching the carrier's capital; one escort battle per (task force, carrier) a turn | **chosen rule** |
-| 25. The three outcomes are drawn uniformly | **chosen rule — a placeholder** until `0x005578A0` |
-| 26. Money settled in `Trade` is never reversed | **chosen rule** |
-| 27. A sunk merchant comes from the carrier's lowest-id merchant fleet | **chosen rule** |
+| 24. Escorts are warships in no task force in a zone touching the carrier's capital; one escort battle per (task force, carrier) a turn | **replaced**: engaging ships are the carrier's state-7 mission fleet ships marked via `pct = 100·cargo/(power[c]+0xA4−power[c]+0xA2)` with `hull == maxHull` required (`0x00557FC2`–`0x00558005`); damaged ships never engage; one battle per fleet per turn via latch `TF+0x26` |
+| 25. The three outcomes are drawn uniformly | **replaced**: only when no convoy ship sortied: `r = rng()%100`, `n = interceptorShips+10`; `r < n` captured, `r < 2n` sunk, else turned back — each of captured/sunk is `(n+10)%` (`0x00558625`–`0x00558671`); belligerency required; a sortied convoy fights the resolver instead |
+| 26. Money settled in `Trade` is never reversed | **confirmed with mechanism**: interception settles `cargo·price` debit/credit via treasury mutator vftbl `+0x38` (`FUN_004D7AE0`) plus `power[winner]+0x844`/`power[payer]+0x840` decrements (`0x005594CF`–`0x00559551`); capture transfers cargo, never refunds money |
+| 27. A sunk merchant comes from the carrier's lowest-id merchant fleet | **replaced**: the pool count decrements — `0x004B4390(cargo, counts)` draws per-type counts from the convoy owner's merchant pool `power[c]+0x894 → +0x5C+2·type`; capture adds the same allocation to the captor's pool (`0x00559236`–`0x0055940F`) |
 | 28. The generator streams and salts | **chosen rule** |
 | A fleet may establish a landing site near a coast; troops may not cross the turn it is established, and may on any later turn while ships hold the zone | **manual**, lines 1935–1945 |
 | A landing site is task-force state 5, which the port predicate does not count | **executable**, `definitive-original-data.md` ("Strategic mission construction") |

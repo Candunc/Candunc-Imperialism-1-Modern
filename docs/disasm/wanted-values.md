@@ -430,21 +430,22 @@ Row 6c ships naval battles, the blockade mission, interception and escorts. The 
 task-force state 6 are the binary's. **The fleet-versus-fleet battle is now recovered**: the
 pair-scan chain `0x005578A0` → `0x00558960` → `0x00557F10` ends in the battle resolver
 `0x0055A780` (called at `0x0055842C`), documented in *Verified naval battle resolution* in
-`definitive-original-data.md`. **What remains placeholder is the interception path** —
-chosen rules 22, 25–27 in `docs/formulas/naval.md` (patrol/blockade chances, the
-turned-back/captured/sunk split, the cargo and money fate) — and the structural rules 14–27
-that stand in for `0x005578A0`'s control flow.
+`definitive-original-data.md`. **The interception path is now recovered** —
+rules 22, 24–27 in `docs/formulas/naval.md` (chance, engage marks, the
+turned-back/captured/sunk split, transport/XP/money fates) — see *Verified naval
+interception end* in `definitive-original-data.md`. Structural rules 14–21
+and 23 remain stand-ins for `0x005578A0`'s control flow.
 
 | Target | Question | What it replaces |
 |---|---|---|
-| `0x005578A0`, the interaction checks | The pair scan is recorded (7 slots × 17 entries via `0x00558960`, the primary side resolved in `0x00557F10`, battle entered at `0x0055A780` from `0x0055842C`); open: whether a blockade (state 6) is ever the one to start a battle, and the two other battle callers `0x00555420`/`0x00555D10` | rules 16, 18, 19 |
-| Interception odds inside it | The patrol and blockade chances, and whether they depend on ship count, speed or the merchant's class | rule 22: 25% and 50% |
-| The outcome split | How turned back, captured and sunk are chosen, and in what proportion | rule 25: uniform `rng mod 3` |
-| What an interception does to the money | **Does an intercepted deal refund the buyer?** And does a captured cargo become the captor's warehouse stock or something else | rule 26: money stands |
+| `0x005578A0`, the interaction checks | **RECOVERED**: a state-6 blockader is a battle starter (pass at `0x00557920`, blockader vs state-1 convoy with matching zone/destination); `0x00555D10` is the live battle start (four sites in `0x005578A0`, capital-zone suppression gate `[DAT_006a20f8+0x4A]`), `0x00555420` is dead code; gates `0x00555720`/`0x00555920` and the `MoodClass {200,100,50}[TF+0x04]` table recorded. The resolver call at `0x0055842C` is inside `0x00557F10`, not `0x00558960` | rules 16, 18, 19 |
+| ~~Interception odds inside it~~ | **RECOVERED**: `rng()%100 < nInterceptors + nMarkedConvoy + 40 − (patrol?30:0) + 10·meanSeaField(markeds) − 0x004B4290() + cargo/meanPool()` (`0x00558076`–`0x005580C1`); depends on ship count and sea-field (range), not a flat percentage | rule 22: 25% and 50% — replaced |
+| ~~The outcome split~~ | **RECOVERED**: only on a non-combat interception (no sortied convoy ship): `r=rng()%100`, `n=interceptorShips+10`; `r<n` captured, `r<2n` sunk, else turned back, belligerency required (`0x00558625`–`0x00558671`); a sortied convoy fights the resolver instead and writes no flag | rule 25: uniform `rng mod 3` — replaced |
+| ~~What an interception does to the money~~ | **RECOVERED**: no refund — the interception itself settles `cargo·price` debit/credit (treasury mutator vftbl `+0x38`, plus `power[winner]+0x844`/`power[payer]+0x840` decrements, `0x005594CF`–`0x00559551`); a captured cargo joins the captor's **merchant pool** (`+0x5C+2·type` counts), not a warehouse | rule 26: money stands — confirmed |
 | ~~The naval loss combination~~ | ~~How firepower, range, armour and hull scale combine into a sunk ship; whether the 6b loop shape is shared with ships at all; whether armour reduces damage and how~~ — **RECOVERED**: ships fight in tier bands (`field 8 >= band`, band walked by a weighted coin), strength `(xp/100 + 5 + 10*firepower)/10` per ship with a leader bonus, per shot `damage = round(0.5 + 0.01*(100-armor)*(100+r1+r2)*0.005*ratio)` subtracted from the hull word `+0x1C`, `hull <= 0` destroys the ship. The shape is **not** shared with 6b's land loop. See *Verified naval battle resolution* | rules 13–15 — replacement unblocked |
-| Escort selection | What "docked at your capital" means in the data: a fleet's zone, a port flag, an unassigned state; and whether escorts fight once a turn or once per interception | rule 24 |
-| State 6 duration | Whether a blockade lapses after some turns, or persists like a patrol | rule 12's persistence (not its port effect, which is verified) |
-| Which merchant is lost | When a merchant is sunk, which hull goes | rule 27 |
+| ~~Escort selection~~ | **RECOVERED**: participants are the carrier's state-7 mission-fleet ships marked via `pct=100·cargo/(power[c]+0xA4−power[c]+0xA2)` requiring full hull (`0x00557F54`–`0x00558005`); damaged ships never engage; one battle per fleet per turn via latch `TF+0x26` | rule 24 — replaced |
+| ~~State 6 duration~~ | **RECOVERED**: no per-turn timer on the task force; state 6 ends only via the disposition pass `0x00557560` (state 7/4 by the zone predicate vftbl `+0x38`) or a new order | rule 12's persistence — confirmed |
+| ~~Which merchant is lost~~ | **RECOVERED**: no per-hull pick — `0x004B4390(cargo, counts)` decrements per-type counts in the convoy owner's pool `power[c]+0x894 → +0x5C+2·type`; captured allocations are added to the captor's pool (`0x00559236`–`0x0055940F`) | rule 27 — replaced |
 
 **Wanted once traced:** replace `StrategicNavalBattleResolver` behind `INavalBattleResolver`
 and the constants and draws in `NavalWarPlanner`. `NavalWarTests` drives outcomes by
