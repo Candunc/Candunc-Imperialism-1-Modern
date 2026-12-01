@@ -455,9 +455,9 @@ Row 6d ships the landing site (task-force state 5, which the port predicate does
 that much is the binary's), the arrival rule and the landing attack. **One part remains a
 placeholder**: the interception battle (naval rule 31). Drowning (army rule 34) is recovered —
 see row 5 below and *Verified drowning when a beaten landing loses its capacity* in
-`definitive-original-data.md`. Army rule 32, embarking from any coast, waits on the same trace.
-The capacity reading (army rule 33) is recovered — see row 4 below and *Verified transport
-capacity* in `definitive-original-data.md`.
+`definitive-original-data.md`. Army rule 32 is recovered — see row 6 below and *Verified
+embarkation gate* in `definitive-original-data.md`. The capacity reading (army rule 33) is
+recovered — see row 4 below and *Verified transport capacity* in `definitive-original-data.md`.
 
 | Target | Question | What it replaces |
 |---|---|---|
@@ -466,7 +466,7 @@ capacity* in `definitive-original-data.md`.
 | `0x00558960`, called twice | What the two calls are: the interception battle and the landing, two interceptions, or a check then an action | naval rule 31: one battle per site a turn, every hostile in the zone |
 | ~~Where the landing capacity is computed~~ | ~~Is it the sum of the armaments in the ships' build bills, the naval table's own armaments field, or something else? Per site, per task force or per country? Spent cumulatively across landings in a turn?~~ — **RECOVERED**: it is the naval table's **Cargo field** (row `+0x14`, `0x0069811C`), read at exactly one site (`0x00550E70`), aggregated **per country** into `TCountry+0xA2/+0xA4` by the vftbl-slot `+0x164`/`+0x168` refreshers; the landing path draws hulls from the country's count pool with a random allocator (`0x004B4390`, single caller `0x00558DEC`) against the engagement record's demand dword `+0x8`, spending it and tallying `TCountry+0x198+idx*2` — with a rollback that hands the hulls back when the engagement flag's bit 1 marks a trial pass. See *Verified transport capacity* | army rule 33 — source settled; the demand unit, the flag bits and the `+0x840/+0x844` lifetime remain open, so `Capacity` is not swappable from this row alone |
 | Drowning | ~~Which regiments drown when ships are lost~~ **RECOVERED**: the overwater-bound regiments (destination sentinel `+0x0C` = site, current province not adjacent to it) are drawn **uniformly at random** one at a time, each weighted by its own armaments quantity, until the survivors fit the surviving Σ armaments cost of live hulls registered state-5 at the site (transports contribute 0); the all-drown case is just capacity hitting 0 — see *Verified drowning when a beaten landing loses its capacity* in `definitive-original-data.md` | army rule 34 (roster-end order and the beaten/sunk all-drown branch are replaced) |
-| Embarkation | Must troops embark on a coast touching the site's zone, or any coast with a sea path? Is there a distance limit? | army rule 32 |
+| Embarkation | ~~Must troops embark on a coast touching the site's zone, or any coast with a sea path? Is there a distance limit?~~ **RECOVERED**: neither coast-matching nor distance is ever computed — the embark point is the army's own province. A friendly-beachhead order checks **no coast at all**: the gate is the country weight budget `TCountry+0x900` (init 15, `0x004D8CC0`; spent at `0x004A3FCD` by Σ armaments weight, never incremented). Coast gates exist only on the enemy-beachhead assault (`0x004A5080`, non-adjacent case only): the ordering province's own coast list (record `+0x3A`/`+0x42`) must hold a zone whose runtime node (`*(map+0x0C)+zone*0x24`) has flag byte `+0x1C` bit 2 (`0x00518A20`) and passes the six-neighbour blockade predicate `0x00513CA0` (`0x00518AA0`), plus site capacity `0x00557170` ≥ new + in-flight demand; adjacent assaults skip every gate. No hop count, no range term, no path walk in any of the four order functions — see *Verified embarkation gate* | army rule 32 (any-coast wording kept; the same-coast question is settled as "no") |
 
 **Wanted once traced:** replace `LandingPlanner`'s `Capacity`, `Land` and `Intercept`.
 `LandingTests` finds its battle outcomes by searching seeds and asserts the rules on what it

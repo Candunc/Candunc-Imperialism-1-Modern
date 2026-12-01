@@ -1205,3 +1205,96 @@ The cash-table leads at `0x0065046A`, `0x00650650`, and `0x00650660` are preserv
 - Executable: `Imperialism.exe`
 - SHA-256: `6afab8495db715fd9e719cffa74abe5ede4dd763428ff65d73be4edf16c9e691`
 - W32Dasm audit: `local disassembly audit database (not committed)`
+
+## Verified embarkation gate: where the original lets an army load for a beachhead
+
+**The question (army rule 32, §8 row 6).** Must troops embark on a coast touching the site's
+zone, or any coast with a sea path? Is there a distance limit? The binary's answer: **neither
+coast-matching nor distance is ever computed.** The embark point is the province the stack is
+standing in; a friendly-beachhead landing order there checks **no coast at all** — only a
+per-country transport-weight budget — and the coast/blockade gates exist solely on the
+enemy-beachhead assault order, where they read only the ordering province's own coast list and
+never the site's zone.
+
+**Command pipeline.** The beachhead click runs army-manager vftbl `0x0064C928` slot `+0x60`
+(thunk `0x00404CE6` → `0x004A4AD0`), which classifies the click through `0x004A4C80` and switches
+on `category − 2`. The classifier reads the site slot record `*(0x006A43D4 + 0x0C) + slot*0x24`
+(byte `+0x0F` construction turn-stamp, `> 0` ⇒ category 6 = withdraw path `0x004A5760`; short
+`+0x14` site province, `-1` ⇒ no site; flag byte `+0x1C` bit 5 branches the established-site
+cases), the selected province from army-manager `+0x31C`, and whether that province lists an
+idle (`+0x08 == 0`) fit regiment (`FUN_005C3490` non-zero). Adjacency everywhere is
+`0x00515E50(province, province)` — province record count byte `+0x08`, word list `+0x0A` — the
+same predicate the drowning candidate set uses.
+Cooperative categories 3/4 (`siteOwner == selOwner` or the site owner's country vftbl `+0x5C`
+relation to the selected province's effective owner `0x00514290`) dispatch by adjacency to army
+vftbl `+0x50` (`0x004A3E50`, adjacent) or `+0x54` (`0x004A3F30`, non-adjacent = the overwater
+order). Hostile category 5 (at war via `0x006A43D0` vftbl `+0x44`, and adjacent **or** the site
+province's `+0xA1` bit `1 << (own country & 0x1F)` is set) dispatches to `0x004A5080`.
+
+**Adjacent issue (`0x004A3E50`) has no gate.** Walk the selected province's unit list (province
+record `+0x98` head, chain `+0x14`), for each unit with `+0x08 == 0` and `FUN_005C3490 != 0` call
+unit vftbl `+0x34` = `SetOrder(kind 1, dest = site province)`, then notify (`+0xB8` report id
+`0x3AA7`, `0x004079AF` visibility update). No coast, zone, capacity or distance test.
+
+**Overwater issue (`0x004A3F30`) gates on a country weight budget only.** `demand = Σ FUN_005C3400`
+(armaments weight) over the selected province's idle fit regiments (thunks `0x00407E64`/`0x00401695`,
+list getter `0x00408D69` → `0x004A4190`); refuse when `demand > TCountry[current country]+0x900`
+(country via `0x00403B16` → `0x00581260`, array `0x006A4370[]`) with message `0x2745` line 0
+(`"%d"`-formatted `+0x900` and `demand` through `0x005FF15E`, format string `0x0069430C`);
+else issue through slot `+0x50` and `TCountry+0x900 -= demand` (`0x004A3FCD`). The full static
+disp-`+0x900` access census (unaligned dword scan of `.text`, SIB forms included — zero SIB hits):
+init `15` at TCountry ctor `0x004D8CC0`, the read+decrement pair in `0x004A3F30`, the save
+serialization swap at `0x004D998C`, and one country-to-country copy at `0x0054C162` inside the
+scenario-load country copier (`0x0054C0E3`–`0x0054C17D`, which bulk-copies `+0x894…+0x904` and
+installs the record into `0x006A4370[]`/`0x006A4310[]`). There is **no increment site**: `+0x900`
+is a lifetime weight allowance starting at 15, spent by every non-adjacent landing order and
+recovered only through save data — the friendly overwater path is not per-turn capacity bookkeeping.
+
+**Enemy-beachhead assault (`0x004A5080`) is the only path with coast gates, and they are
+province-local and one-hop.** Order of checks: (1) `demand = Σ FUN_005C3400` over the province's
+idle fit regiments; zero ⇒ refuse. (2) If `0x00515E50(sel, site)` is non-zero (adjacent) **all
+remaining gates are skipped** — a land-adjacent assault needs no port and no capacity. (3) Gate A
+`0x00518A20(sel)` — else message `0x2745` lines 4/5. (4) Gate B `0x00518AA0(sel)` — else message
+`0x2745` lines 6/7. (5) `inFlight = Σ FUN_005C3400` over the engagement list (iterator thunks
+`0x00487EF0`/`0x00487F20`/`0x00487F40`) of units already holding `order +0x08 == 1` with
+destination sentinel `+0x0C == site province` whose province is **not** adjacent to the site.
+(6) Capacity `0x00557170` (arg1 = country id via thunk `0x00403B16`, arg2 = site province record; thunk
+`0x00403EF9`); refuse when `capacity < demand + inFlight` — message `0x2745` lines 0/1/2 with the
+three numbers formatted through `0x005FF15E`. (7) Stamp `SetOrder(1, site)` over the idle fit
+regiments, notify through `0x00518BD0` and the `+0xB8`/`0x3AA7` report.
+
+**What the two gates actually read.** Both are ECX = map object `0x006A43D4`, arg = province
+index. Province record (`*(map+0x10)`, stride `0xA8`): coast-list **count** is the *signed* byte
+`+0x3A`, coast-list **sea-zone ids** are the shorts at `+0x42`. For each listed zone id they read
+the zone-node record `*(map+0x0C) + zone*0x24` flag byte `+0x1C`, bit 2 (`SHR 2 / AND 1`).
+`0x00518A20` returns 1 iff **any** listed zone has the flag. `0x00518AA0` requires one flagged
+zone that **also** passes `0x00513CA0(zone)` (thunk `0x00403B52`) — the documented six-neighbour
+map/transport (blockade) predicate that already gates depot routes and town trade. Neither guard
+takes the site as input, walks a path, or counts hops: they are one-level lookups over the
+ordering province's own coast list. The zone-node array is the same `0x24`-stride runtime records
+the task-force/state-5 machinery uses (`+0x08` state, `+0x0C` site province record, `+0x1C` also
+carries the id bytes that drive the `+0xA1` owner bits), which is why the click classifier and
+these gates index it identically.
+
+**No other coast predicate exists.** `0x00518A20` (thunk `0x00403DAA`, one E9 thunk per guard,
+censused by full-image `E9` scan) has exactly two static callers: the gate above (`0x4A5149`)
+and the AI province valuation `0x0053E6E0` (at `0x53E850`, scoring a province by
+"has a usable coast" alongside seven `0x00557170` capacity reads — the AI likewise treats coastal
+access as a province-local property). `0x00518AA0` (thunk `0x004063C0`) has exactly one caller,
+`0x4A5200`. The guards' caller sets are therefore exhausted by the refusal path and the AI
+valuation: no order **executor** consults them — the stamped order kind 1 is applied by the
+movement/transport pipeline of MR !4's naval turn, which the capacity section above already
+maps. So the original never asks "does this coast touch the site's zone" — for friendly sites it
+never asks about coasts at order time at all.
+
+**Settled for rule 32.** Embarkation is keyed to the army's own province; "same coast" and "same
+zone" are both false; there is no distance limit anywhere on the path (no hop counter, no range
+term, no path walk in any of the four order functions `0x004A3E50`/`0x004A3F30`/`0x004A5080`/
+`0x004A5760`). The order-time gates are: friendly site — non-adjacency (classifier) plus the
+`TCountry+0x900` weight allowance; enemy beachhead — the province's own coast must include a
+flagged (`+0x1C` bit 2) zone that passes `0x00513CA0`, plus live site capacity ≥ new + in-flight
+demand; both only in the non-adjacent case. **Still open:** the static meaning of zone-node flag
+bit 2 as authored (only its use sites are traced); message `0x2745`'s text (its block/index is
+not in `STR#ENU.GOB`; the refusal semantics come from the argument slots); whether the `+0x1C`
+bit-5 flag the classifier branches on is the "site established" stamp of MR !4's state machine
+(consistent with, but not proven identical to, `0x00556100`'s writes).
