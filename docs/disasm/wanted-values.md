@@ -370,9 +370,13 @@ price = clamp(price + sign(d)·step,  round(0.1 · opening), 32000)
   the `STR#ENU.GOB` UI string run at file offset `0xE152`; the 17 baselines reproduce all
   six pegs exactly under this alignment.
 
-Still open in this area (does not block the swap): whether one tick of the era counter is a
-turn or a calendar quarter (the incrementer is reached only through the phase engine's
-indirect dispatch).
+Resolved since (does not block the swap): one tick of the era counter is one End Turn —
+which is also one calendar quarter, since the turn advances the date exactly one quarter —
+so the era bucket `(short)(state+0x2C) / 4` counts whole elapsed years and the table
+thresholds are decade boundaries. The indirect dispatch is byte-resolved: vftable row
+`0x00662A98` (slot `+0x40`, island `0x00402D1A`), sole tick site `0x0057E5B2` in the End
+Turn state machine `0x0057DA70`; see
+[`definitive-original-data.md`](definitive-original-data.md), "Verified trade phase".
 
 **How we will check it.** It slots straight into `ITradeMarket`, which exists to be replaced
 — no other code changes. The swap has *not* happened yet; this card recovered the rule only.

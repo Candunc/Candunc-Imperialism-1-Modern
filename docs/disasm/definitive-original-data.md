@@ -558,10 +558,33 @@ into the buyer count. Minors sell raws (loop over commodities 0–7) and buy goo
 
 The counter feeding both era tables, `state+0x2C`, is zeroed at scenario init
 (`0x0057BBF0`) and advanced by a five-byte routine at `0x0057D950` (`INC word [this+0x2C]`,
-`RET`) wired as state-vtable slot `+0x40` (island `0x00402D1A`). Its caller is the phase
-engine's indirect dispatch and is not statically resolvable; whether one tick is one turn
-or a calendar quarter is **unresolved** — both tables' era lengths (4, 8, 12, … ticks) are
-recorded above as raw thresholds either way.
+`RET`) wired as slot `+0x40` of the world-state vftable `0x00662A58` (dispatch row
+`0x00662A98`, island `0x00402D1A`). The indirect dispatch is now resolved. The only
+`call [+0x40]` in the binary whose object is the world state (`[0x006A20F8]`) is
+`0x0057E5B2`, inside the End Turn state machine `0x0057DA70` — itself world-vftable slot
+`+0x4C`, pumped by the engine idle handler `0x00413950`, which dispatches **one state per
+call** (a 114-byte wrapper that locks, calls `[state +0x4C]`, unlocks). Inside the machine,
+`switch (state − 1)` (jump table `0x0057EB4C`, case table `0x0057EBEC`) reaches the tick arm
+`0x0057E59F` from exactly one case, `state == 0x10`; the arm writes the next state `0x11`
+*before* the call, so the `INC` fires at most once per entry into state `0x10`. The only
+writer of `0x10` into the state word is the End Turn confirmation's YES branch
+(`0x004FC84F–0x004FC857`, immediately after the dialog at `0x004FC81B`; the only other
+binary-wide `mov [reg+4], 0x10`, at `0x005E0BB3`, is a WAV `fmt ` chunk size field and is
+unrelated). The same machine pass runs the commodity pipeline (state `0xa` → slot `+0x60` →
+`0x0057F3C0`, whose manager calls are the `+0x28/+0x68/+0x6C/+0x74/+0x30/+0x2C/+0x58`
+sequence above) and the naval phase (state `0x14` → slot `+0x5C` → `0x0057F280`), and pump
+entry decrements the countdown word at `0x006A43C4` once per pass through state `0x10` —
+all once-per-End-Turn by construction.
+
+**Verdict: one tick = one End Turn.** A turn advances the calendar by exactly one quarter
+(`docs/gui-shell.md`), so one tick is also one calendar quarter. The era bucket
+`(short)(state+0x2C) / 4` is therefore whole elapsed **years** since scenario start: the
+tables' 10-bucket steps are decades. For a Spring-1820 scenario (the observed fresh-game
+start, "The Recovery of France 1820") the ten-step table runs
+1.10 through bucket 10 (1820–1830), −0.01 per decade, 1.03 for buckets 71–80 (1891–1900),
+1.02 for 81–90 (1901–1910), 1.01 from 1911. The bucket is elapsed years since *scenario
+start*, whatever calendar year the scenario begins in. (Calendar mapping is arithmetic on
+the verified bucket rule; the tick unit itself is byte-verified as above.)
 
 ### The price write: `0x005B8AD0` (vtable `+0x34`)
 
